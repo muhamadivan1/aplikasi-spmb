@@ -1,0 +1,17 @@
+# Konfigurasi clasp berisi scriptId pribadi, jangan di-commit
+.clasp.json
+.clasprc.json
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Sistem operasi & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# File hasil ekspor yang tidak sengaja tersimpan di folder project
+*.xlsx
+*.pdf
