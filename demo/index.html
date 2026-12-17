@@ -1,0 +1,3425 @@
+<!DOCTYPE html>
+<!--
+  ============================================================================
+   Index.html  (KERANGKA HALAMAN SPMB Online)
+   ---------------------------------------------------------------------------
+   Dua tampilan dalam satu halaman:
+     #view-publik : untuk calon murid & orang tua (tanpa login)
+                    beranda info, formulir pendaftaran, cek status, perbaikan
+     #view-admin  : panel panitia & admin (wajib login)
+                    dashboard, pendaftar, daftar ulang, kelas, pengaturan, log
+   Formulir pendaftaran dibuat oleh JavaScript (formPendaftarHtml) agar
+   formulir publik dan formulir edit panitia selalu sama.
+  ============================================================================
+-->
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPMB Online demo</title>
+  <meta name="claude:search" content="Demo aplikasi SPMB Online (Sistem Penerimaan Murid Baru) untuk sekolah. Calon murid mendaftar online, mengunggah berkas, dan mengecek status, sedangkan panitia login untuk memverifikasi, menandai daftar ulang, dan membagi kelas otomatis. Tampilan biru dengan dashboard grafik, mirip aplikasi PPDB atau penerimaan siswa baru online.">
+  <style>
+/* ============================================================================
+   Styles.html  (TAMPILAN SPMB Online)
+   ----------------------------------------------------------------------------
+   Warna lewat CSS Variables. Mode malam cukup mengganti variabel.
+     Siang: biru tua + putih     Malam: biru + hitam
+   Mobile first: gaya dasar untuk HP, @media untuk layar >= 900px.
+   Dua tampilan: .view-publik (calon murid) dan .view-admin (panitia).
+   ========================================================================== */
+
+/* ---------- 1. Variabel ---------- */
+:root {
+  --bg: #f3f6fb; --surface: #ffffff; --surface-2: #edf2fa; --text: #0f172a; --muted: #5b6b84;
+  --border: #d8e0ee; --primary: #1e40af; --primary-soft: #dce6ff; --accent: #0ea5e9;
+  --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 4px 16px rgba(30, 64, 175, .06);
+  --radius: 14px; --nav-h: 64px;
+}
+[data-theme="dark"] {
+  --bg: #060a14; --surface: #0e1528; --surface-2: #141e38; --text: #e5ecff; --muted: #8fa0c3;
+  --border: #1f2b4b; --primary: #5b84ff; --primary-soft: #18295a; --accent: #38bdf8;
+  --ok: #22c55e; --warn: #f59e0b; --bad: #f87171; --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+}
+
+/* ---------- 2. Dasar ---------- */
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; } /* agar atribut hidden tidak dikalahkan display:grid */
+html, body { margin: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text);
+  font-size: 15px; line-height: 1.45; padding-bottom: 24px; overflow-x: clip;
+}
+body.mode-admin { padding-bottom: calc(var(--nav-h) + 16px);
+}
+h1 { font-size: 1.35rem; margin: 0; } h2 { font-size: 1rem; margin: 0 0 12px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--primary); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.hint { color: var(--muted); font-size: .85rem; margin: 4px 0 0; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+.empty { text-align: center; color: var(--muted); padding: 28px 8px; }
+.text-ok { color: var(--ok); } .text-warn { color: var(--warn); } .text-bad { color: var(--bad); }
+
+/* ---------- 3. Header ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px;
+  justify-content: space-between; align-items: center; padding: 10px 16px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; gap: 10px; align-items: center; }
+.brand small { display: block; color: var(--muted); font-size: .7rem; }
+.brand-logo { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--primary); color: #fff; font-weight: 800; }
+.topbar-actions { display: flex; gap: 6px; align-items: center; flex: 1 1 260px; justify-content: flex-end; }
+#pilih-periode { flex: 0 1 auto; min-width: 0; }
+.icon-btn { width: 38px; height: 38px; flex: none; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
+
+/* ---------- 4. Navigasi ---------- */
+.view-publik .nav { display: none; }
+.nav {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; height: var(--nav-h);
+  display: grid; grid-template-columns: repeat(6, 1fr); background: var(--surface); border-top: 1px solid var(--border);
+}
+.nav button { border: 0; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: .68rem; }
+.nav button span { font-size: 1.15rem; } .nav button b { font-weight: 600; }
+.nav button.active { color: var(--primary); }
+
+/* ---------- 5. Halaman & panel ---------- */
+main { padding: 16px; max-width: 1240px; margin: 0 auto; }
+.page { display: none; animation: muncul .18s ease; } .page.active { display: block; }
+@keyframes muncul { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.page-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.row-gap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.toolbar input { grid-column: 1 / -1; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; } .panel-head h2 { margin: 0; }
+.grid-2 { display: grid; gap: 14px; margin-bottom: 14px; } .grid-2 .panel { margin-bottom: 0; }
+.chart-box { position: relative; height: 240px; }
+
+/* ---------- 6. Kartu ---------- */
+.cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.card small { color: var(--muted); display: block; font-size: .78rem; }
+.card strong { display: block; font-size: 1.6rem; margin-top: 2px; }
+.card.utama { background: var(--primary); color: #fff; border-color: var(--primary); } .card.utama small { color: rgba(255, 255, 255, .8); }
+.kartu-grid { display: grid; gap: 12px; }
+.kartu-jenis { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); display: grid; gap: 6px; }
+.kartu-jenis.mati { opacity: .6; }
+
+/* ---------- 7. Daftar surat ---------- */
+.item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.item:last-child { border-bottom: 0; }
+.no { min-width: 44px; text-align: center; font-weight: 800; color: var(--primary); background: var(--primary-soft); border-radius: 10px; padding: 6px 4px; font-size: .85rem; }
+.item-main b { display: block; }
+.item-main small { color: var(--muted); display: block; overflow-wrap: anywhere; }
+.item-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.aksi { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.badge { display: inline-block; font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.b-Terbit, .b-Selesai { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.b-Draf, .b-Proses { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+.b-Belum, .b-Rahasia, .b-Segera, .b-lewat { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.b-Penting { background: var(--primary-soft); color: var(--primary); }
+.links { display: flex; gap: 10px; flex-wrap: wrap; font-size: .82rem; margin-top: 4px; }
+table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tbl th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+.tbl td { padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+
+/* ---------- 8. Tombol & input ---------- */
+.btn { border: 1px solid transparent; border-radius: 10px; padding: 9px 14px; cursor: pointer; font-weight: 600; min-height: 40px; }
+.btn:disabled { opacity: .6; cursor: progress; }
+.btn-primary { background: var(--primary); color: #fff; } .btn-primary:hover { filter: brightness(1.08); }
+.btn-ghost { background: var(--surface-2); border-color: var(--border); }
+.btn-sm { padding: 5px 10px; font-size: .82rem; min-height: 32px; }
+.btn-icon { border: 0; background: var(--surface-2); border-radius: 8px; width: 34px; height: 34px; cursor: pointer; }
+.filter, .modal input, .modal select, .modal textarea { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.chip { border: 1px solid var(--border); background: var(--surface-2); border-radius: 99px; padding: 2px 8px; font-size: .75rem; cursor: pointer; font-family: ui-monospace, monospace; }
+
+/* ---------- 9. Modal ---------- */
+.modal { border: 1px solid var(--border); border-radius: 18px; padding: 20px; width: min(560px, 96vw); max-height: 92vh; background: var(--surface); color: var(--text); }
+.modal::backdrop { background: rgba(2, 6, 23, .55); }
+.modal label { display: block; font-size: .85rem; color: var(--muted); margin-top: 10px; }
+.modal label input, .modal label select, .modal label textarea { display: block; width: 100%; margin-top: 4px; color: var(--text); font-size: 16px; }
+.modal fieldset { border: 1px dashed var(--border); border-radius: 12px; margin: 14px 0 0; padding: 4px 12px 12px; }
+.modal legend { font-size: .85rem; font-weight: 700; padding: 0 6px; }
+.form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; position: sticky; bottom: -20px; background: var(--surface); padding: 10px 0; }
+.modal-lebar { width: min(1180px, 97vw); }
+
+/* ---------- 10. Loading & toast ---------- */
+.loading { position: fixed; top: 0; left: 0; height: 3px; width: 100%; z-index: 50; background: linear-gradient(90deg, transparent, var(--primary), transparent); background-size: 200% 100%; animation: jalan 1s linear infinite; }
+@keyframes jalan { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.toast-wrap { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 12px); z-index: 60; display: grid; gap: 8px; width: min(420px, 92vw); }
+.toast { padding: 12px 14px; border-radius: 12px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); font-size: .9rem; animation: muncul .2s; }
+.toast.error { background: var(--bad); color: #fff; } .toast.ok { background: var(--ok); color: #fff; }
+.skeleton { height: 80px; border-radius: var(--radius); background: linear-gradient(90deg, var(--surface-2), var(--surface), var(--surface-2)); background-size: 200% 100%; animation: jalan 1.2s infinite; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+
+/* ---------- 10b. Halaman publik ---------- */
+.view { display: none; } .view.aktif { display: block; }
+.hero { background: linear-gradient(135deg, #1e3a8a, #1d4ed8 55%, #0ea5e9); color: #fff; border-radius: 20px; padding: 26px 22px; margin-bottom: 16px; position: relative; overflow: hidden; }
+.hero::after { content: ""; position: absolute; right: -60px; top: -60px; width: 220px; height: 220px; border-radius: 50%; background: rgba(255, 255, 255, .08); }
+.hero h1 { font-size: clamp(1.6rem, 5vw, 2.4rem); line-height: 1.1; margin: 6px 0 8px; }
+.hero p { margin: 0; opacity: .9; }
+.hero .btn-primary { background: #fff; color: #1e3a8a; }
+.hero .btn-ghost { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .35); color: #fff; }
+.status-daftar { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 700; padding: 4px 10px; border-radius: 99px; background: rgba(255, 255, 255, .18); }
+.status-daftar::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #4ade80; }
+.status-daftar.tutup::before { background: #f87171; }
+.jadwal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; }
+.jadwal div { background: rgba(255, 255, 255, .12); border-radius: 12px; padding: 10px; }
+.jadwal small { display: block; opacity: .8; font-size: .72rem; } .jadwal b { font-size: .88rem; }
+.jalur-grid { display: grid; gap: 10px; }
+.jalur-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.jalur-card h3 { margin: 0 0 4px; font-size: 1rem; }
+.bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 8px 0 4px; }
+.bar > i { display: block; height: 100%; background: var(--primary); border-radius: 99px; }
+.bar > i.penuh { background: var(--bad); } .bar > i.ok { background: var(--ok); }
+.langkah { display: grid; gap: 8px; counter-reset: l; }
+.langkah li { list-style: none; display: grid; grid-template-columns: 32px 1fr; gap: 10px; align-items: start; }
+.langkah li::before { counter-increment: l; content: counter(l); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary); font-weight: 800; }
+.langkah { padding: 0; margin: 0; }
+
+/* Form pendaftaran */
+.form-bagian { border: 1px solid var(--border); border-radius: 14px; padding: 6px 14px 14px; margin-bottom: 12px; background: var(--surface); }
+.form-bagian > h3 { font-size: .95rem; margin: 10px 0 2px; color: var(--primary); }
+.form-pd label { display: block; font-size: .85rem; color: var(--muted); margin-top: 10px; }
+.form-pd label input, .form-pd label select, .form-pd label textarea { display: block; width: 100%; margin-top: 4px; color: var(--text); font-size: 16px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; }
+.pilih-jalur { display: grid; gap: 8px; margin-top: 8px; }
+.pilih-jalur label { margin: 0; display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; border: 1px solid var(--border); border-radius: 12px; padding: 10px; cursor: pointer; color: var(--text); }
+.pilih-jalur input { width: auto !important; margin-top: 3px !important; }
+.pilih-jalur label:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.berkas-row { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px dashed var(--border); }
+.berkas-row:last-child { border-bottom: 0; }
+.wajib { color: var(--bad); font-weight: 700; }
+.setuju { display: flex !important; gap: 8px; align-items: flex-start; color: var(--text) !important; }
+.setuju input { width: auto !important; margin-top: 3px !important; }
+
+/* Hasil cek status */
+.status-besar { text-align: center; padding: 18px; border-radius: 16px; margin-bottom: 12px; }
+.status-besar b { display: block; font-size: 1.6rem; }
+.st-Diterima { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.st-Ditolak { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.st-Revisi { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.st-Menunggu, .st-Menunggu-Pengumuman { background: var(--primary-soft); color: var(--primary); }
+.timeline { list-style: none; padding: 0; margin: 0; }
+.timeline li { position: relative; padding: 0 0 14px 30px; }
+.timeline li::before { content: ""; position: absolute; left: 6px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--border); }
+.timeline li::after { content: ""; position: absolute; left: 11px; top: 18px; bottom: 0; width: 2px; background: var(--border); }
+.timeline li:last-child::after { display: none; }
+.timeline li.done::before { background: var(--ok); } .timeline li.now::before { background: var(--warn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 25%, transparent); }
+.catatan { border-left: 4px solid var(--warn); background: var(--surface-2); padding: 10px 12px; border-radius: 8px; margin: 10px 0; }
+.nomor-besar { font-size: 1.7rem; font-weight: 800; letter-spacing: 1px; color: var(--primary); text-align: center; border: 2px dashed var(--primary); border-radius: 14px; padding: 12px; margin: 10px 0; }
+
+/* Panel admin */
+.tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; }
+.tabs button { flex: none; border: 1px solid var(--border); background: var(--surface); border-radius: 99px; padding: 7px 12px; cursor: pointer; font-weight: 600; font-size: .85rem; min-height: 36px; }
+.tabs button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.tabs button span { opacity: .75; margin-left: 4px; }
+.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; font-size: .9rem; }
+.detail-grid div { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.detail-grid small { display: block; color: var(--muted); font-size: .74rem; }
+.verif { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+.btn-ok { background: var(--ok); color: #fff; } .btn-warn { background: var(--warn); color: #fff; } .btn-bad { background: var(--bad); color: #fff; }
+.kelas-grid { display: grid; gap: 12px; }
+.kelas-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.kelas-card h3 { margin: 0; font-size: 1.05rem; }
+.murid { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: .88rem; }
+.murid:last-child { border-bottom: 0; }
+.murid select { max-width: 120px; padding: 4px 6px; font-size: .82rem; }
+.scroll { overflow-x: auto; }
+.user-chip { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
+.demo-info { font-size: .8rem; }
+
+/* ---------- 11. HP kecil ---------- */
+@media (max-width: 520px) {
+  .form-2 { grid-template-columns: 1fr; }
+  .item { grid-template-columns: auto 1fr; }
+  .item-right { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
+}
+
+/* ---------- 12. Layar lebar ---------- */
+@media (min-width: 900px) {
+  body { padding-bottom: 0; }
+  body.mode-admin { padding-left: 210px; }
+  .nav { top: 0; bottom: 0; right: auto; width: 210px; height: auto; padding: 76px 12px 12px; display: flex; flex-direction: column; gap: 4px; border-top: 0; border-right: 1px solid var(--border); }
+  .nav button { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: .92rem; }
+  .nav button.active { background: var(--primary-soft); }
+  .mode-admin .topbar { margin-left: -210px; padding-left: 20px; z-index: 30; }
+
+  main { padding: 22px; }
+  .cards { grid-template-columns: repeat(4, 1fr); }
+  .grid-2 { grid-template-columns: 1fr 1fr; }
+  .jalur-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .kelas-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .cards-6 { grid-template-columns: repeat(6, 1fr); }
+  .pilih-jalur { grid-template-columns: 1fr 1fr; }
+  .view-publik main { max-width: 980px; }
+  .toolbar { grid-template-columns: 200px 200px 1fr; } .toolbar input { grid-column: auto; }
+  .chart-box { height: 280px; }
+  .kartu-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .toast-wrap { bottom: 20px; }
+}
+</style>
+<style>
+.demo-bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:center;padding:8px 16px;background:var(--primary-soft);font-size:.85rem;text-align:center;position:relative;z-index:40}
+.demo-bar button{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:6px 10px;font-weight:600;cursor:pointer;min-height:36px}
+.isi-berkas{max-height:70vh;overflow:auto;background:var(--surface-2);padding:10px;border-radius:12px}
+.isi-berkas img{image-rendering:pixelated;min-width:120px}
+.kertas{background:#fff;color:#000;padding:20px;border-radius:6px}
+.demo-info{color:var(--primary)!important;font-weight:600}
+@media(min-width:900px){body.mode-admin .demo-bar{margin-left:-210px}body.mode-admin .nav{padding-top:128px}}
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <span><b>Mode demo</b> dengan data contoh fiktif · <span id="demo-mode">menyiapkan penyimpanan...</span></span>
+  <button type="button" id="btn-reset-demo">Reset data contoh</button>
+</div>
+
+<!-- =============================== PUBLIK =============================== -->
+<div id="view-publik" class="view view-publik aktif">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">SP</span>
+      <div><strong id="pub-sekolah">SPMB Online</strong><small id="pub-periode">Penerimaan Murid Baru</small></div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-ghost btn-sm" data-pub="cek">Cek Status</button>
+      <button class="btn btn-ghost btn-sm" id="btn-masuk">Masuk Panitia</button>
+      <button class="icon-btn" data-tema-toggle title="Mode siang/malam" aria-label="Ganti tema">🌙</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Beranda publik -->
+    <section class="page active" id="pub-beranda">
+      <div class="hero">
+        <span class="status-daftar" id="pub-status">Memuat...</span>
+        <h1 id="pub-judul">Penerimaan Murid Baru</h1>
+        <p id="pub-alamat"></p>
+        <div class="row-gap" style="margin-top:14px">
+          <button class="btn btn-primary" data-pub="daftar" id="btn-daftar-hero">Daftar Sekarang</button>
+          <button class="btn btn-ghost" data-pub="cek">Cek Status Pendaftaran</button>
+        </div>
+        <div class="jadwal">
+          <div><small>Pendaftaran dibuka</small><b id="jd-mulai">-</b></div>
+          <div><small>Pendaftaran ditutup</small><b id="jd-selesai">-</b></div>
+          <div><small>Pengumuman</small><b id="jd-umum">-</b></div>
+        </div>
+      </div>
+      <h2>Jalur Pendaftaran</h2>
+      <div class="jalur-grid" id="pub-jalur"></div>
+      <div class="grid-2" style="margin-top:14px">
+        <div class="panel">
+          <h2>Alur Pendaftaran</h2>
+          <ol class="langkah">
+            <li><div><b>Isi formulir online</b><br><small class="hint">Pilih jalur, isi data diri dan orang tua.</small></div></li>
+            <li><div><b>Unggah berkas</b><br><small class="hint">Foto/scan KK, akta, pas foto, dan dokumen jalur.</small></div></li>
+            <li><div><b>Simpan nomor pendaftaran</b><br><small class="hint">Unduh bukti pendaftaran untuk cek status.</small></div></li>
+            <li><div><b>Pantau status</b><br><small class="hint">Jika diminta revisi, perbaiki data dari halaman Cek Status.</small></div></li>
+            <li><div><b>Daftar ulang</b><br><small class="hint">Setelah dinyatakan diterima pada hari pengumuman.</small></div></li>
+          </ol>
+        </div>
+        <div class="panel">
+          <h2>Berkas yang Disiapkan</h2>
+          <div id="pub-berkas"></div>
+          <p class="hint">Format JPG, PNG, WEBP, atau PDF, maksimal 2 MB per berkas.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Formulir pendaftaran / perbaikan -->
+    <section class="page" id="pub-daftar">
+      <div class="page-head">
+        <div><h1 id="judul-form-pub">Formulir Pendaftaran</h1><p class="hint" id="sub-form-pub"></p></div>
+        <button class="btn btn-ghost btn-sm" data-pub="beranda">← Kembali</button>
+      </div>
+      <form id="form-pub" class="form-pd" novalidate>
+        <div id="isi-form-pub"></div>
+        <div class="form-bagian" id="blok-setuju">
+          <label class="setuju"><input type="checkbox" name="Setuju"> Saya menyatakan data yang diisi benar dan dapat dipertanggungjawabkan.</label>
+        </div>
+        <div class="modal-actions" style="position:static">
+          <button type="submit" class="btn btn-primary" id="btn-kirim-pub">Kirim Pendaftaran</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Sukses mendaftar -->
+    <section class="page" id="pub-sukses">
+      <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
+        <h1>Pendaftaran Berhasil 🎉</h1>
+        <p class="hint">Simpan nomor pendaftaran berikut. Nomor ini dan tanggal lahir dipakai untuk cek status.</p>
+        <div class="nomor-besar" id="sukses-nomor"></div>
+        <p id="sukses-detail"></p>
+        <div class="row-gap" style="justify-content:center">
+          <button class="btn btn-primary" id="btn-bukti-sukses">⬇ Unduh Bukti Pendaftaran</button>
+          <button class="btn btn-ghost" id="btn-cek-sukses">Cek Status</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cek status -->
+    <section class="page" id="pub-cek">
+      <div class="page-head">
+        <h1>Cek Status Pendaftaran</h1>
+        <button class="btn btn-ghost btn-sm" data-pub="beranda">← Kembali</button>
+      </div>
+      <div class="grid-2">
+        <form class="panel form-pd" id="form-cek" novalidate>
+          <label>Nomor Pendaftaran <input name="NoDaftar" placeholder="SPMB-2027-0001" autocomplete="off" required></label>
+          <label>Tanggal Lahir <input type="date" name="TanggalLahir" required></label>
+          <div class="modal-actions" style="position:static"><button class="btn btn-primary" type="submit">Cek Status</button></div>
+          <p class="hint demo-info" id="contoh-cek"></p>
+        </form>
+        <div id="hasil-cek"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- =============================== PANEL ADMIN =============================== -->
+<div id="view-admin" class="view view-admin">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">SP</span>
+      <div><strong id="adm-sekolah">Panel SPMB</strong><small id="adm-user"></small></div>
+    </div>
+    <div class="topbar-actions">
+      <label class="sr-only" for="pilih-periode">Periode</label>
+      <select id="pilih-periode" class="filter" title="Periode (arsip tahunan)"></select>
+      <button class="icon-btn" data-tema-toggle title="Mode siang/malam" aria-label="Ganti tema">🌙</button>
+      <button class="icon-btn" id="btn-akun" title="Ganti password">🔑</button>
+      <button class="icon-btn" id="btn-keluar" title="Keluar">⎋</button>
+    </div>
+  </header>
+
+  <nav class="nav" id="nav">
+    <button data-page="dashboard" class="active"><span>📊</span><b>Dashboard</b></button>
+    <button data-page="pendaftar"><span>🧾</span><b>Pendaftar</b></button>
+    <button data-page="ulang"><span>✅</span><b>Daftar Ulang</b></button>
+    <button data-page="kelas"><span>🏫</span><b>Kelas</b></button>
+    <button data-page="pengaturan" data-admin><span>⚙️</span><b>Atur</b></button>
+    <button data-page="log" data-admin><span>📜</span><b>Log</b></button>
+  </nav>
+
+  <main>
+    <!-- Dashboard -->
+    <section class="page active" id="page-dashboard">
+      <div class="page-head">
+        <div><h1>Dashboard</h1><p class="hint" id="dash-sub"></p></div>
+        <button class="btn btn-ghost" data-ekspor>⬇ Rekap Excel</button>
+      </div>
+      <div class="cards cards-6" id="dash-cards"></div>
+      <div class="grid-2">
+        <div class="panel"><h2>Kuota & Pendaftar per Jalur</h2><div class="chart-box"><canvas id="chart-jalur"></canvas></div></div>
+        <div class="panel"><h2>Pendaftar per Hari</h2><div class="chart-box"><canvas id="chart-harian"></canvas></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel"><h2>Keterisian Kuota</h2><div id="dash-kuota"></div></div>
+        <div class="panel"><h2>Asal Sekolah Terbanyak</h2><div id="dash-asal"></div>
+          <h2 style="margin-top:16px">Komposisi</h2><div id="dash-jk"></div></div>
+      </div>
+    </section>
+
+    <!-- Pendaftar & verifikasi -->
+    <section class="page" id="page-pendaftar">
+      <div class="page-head">
+        <h1>Pendaftar & Verifikasi</h1>
+        <button class="btn btn-ghost" data-ekspor>⬇ Rekap Excel</button>
+      </div>
+      <div class="tabs" id="tab-status"></div>
+      <div class="toolbar">
+        <select id="pd-jalur" class="filter"></select>
+        <select id="pd-urut" class="filter">
+          <option value="baru">Terbaru</option><option value="lama">Terlama</option>
+          <option value="nilai">Nilai tertinggi</option><option value="nama">Nama A-Z</option>
+        </select>
+        <input id="pd-cari" class="filter" type="search" placeholder="Cari nomor, nama, NISN, asal sekolah">
+      </div>
+      <div class="panel"><div id="pd-list"></div></div>
+    </section>
+
+    <!-- Daftar ulang -->
+    <section class="page" id="page-ulang">
+      <div class="page-head"><h1>Daftar Ulang</h1></div>
+      <div class="tabs" id="tab-ulang"></div>
+      <div class="toolbar">
+        <select id="du-jalur" class="filter"></select>
+        <input id="du-cari" class="filter" type="search" placeholder="Cari nomor atau nama">
+      </div>
+      <div class="panel"><div id="du-list"></div></div>
+    </section>
+
+    <!-- Kelas -->
+    <section class="page" id="page-kelas">
+      <div class="page-head">
+        <div><h1>Pembagian Kelas</h1><p class="hint">Murid yang sudah daftar ulang dibagi ke kelas.</p></div>
+        <div class="row-gap">
+          <button class="btn btn-ghost" id="btn-tambah-kelas" data-admin>+ Kelas</button>
+          <button class="btn btn-primary" id="btn-bagi" data-admin>⚡ Bagi Otomatis</button>
+        </div>
+      </div>
+      <div class="cards" id="kelas-ringkas"></div>
+      <div class="panel" id="panel-tanpa-kelas"></div>
+      <div class="kelas-grid" id="kelas-list"></div>
+    </section>
+
+    <!-- Pengaturan (admin) -->
+    <section class="page" id="page-pengaturan">
+      <div class="page-head"><h1>Pengaturan</h1></div>
+      <div class="tabs" id="tab-atur">
+        <button data-atur="sekolah" class="on">Sekolah</button>
+        <button data-atur="periode">Periode</button>
+        <button data-atur="jalur">Jalur & Kuota</button>
+        <button data-atur="pengguna">Pengguna</button>
+      </div>
+      <div class="panel" id="isi-atur"></div>
+    </section>
+
+    <!-- Log (admin) -->
+    <section class="page" id="page-log">
+      <div class="page-head"><h1>Log Aktivitas</h1><input id="log-cari" class="filter" type="search" placeholder="Cari"></div>
+      <div class="panel scroll"><div id="log-list"></div></div>
+    </section>
+  </main>
+</div>
+
+<!-- =============================== MODAL =============================== -->
+<dialog id="modal-login" class="modal">
+  <form id="form-login" class="form-pd" novalidate>
+    <h2>Masuk Panitia</h2>
+    <label>Username <input name="u" autocomplete="username" required></label>
+    <label>Password <input name="p" type="password" autocomplete="current-password" required></label>
+    <p class="hint demo-info" id="contoh-login"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Masuk</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-detail" class="modal" style="width:min(760px,96vw)">
+  <div id="isi-detail"></div>
+  <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Tutup</button></div>
+</dialog>
+
+<dialog id="modal-edit" class="modal" style="width:min(820px,96vw)">
+  <form id="form-edit" class="form-pd" novalidate>
+    <h2>Ubah Data Pendaftar</h2>
+    <input type="hidden" name="ID">
+    <div id="isi-form-edit"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Formulir serbaguna (kelas, jalur, periode, pengguna, password) dibangun JS -->
+<dialog id="modal-form" class="modal">
+  <form id="form-umum" class="form-pd" novalidate>
+    <h2 id="judul-form-umum"></h2>
+    <div id="isi-form-umum"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-bagi" class="modal">
+  <form method="dialog">
+    <h2>Bagi Kelas Otomatis</h2>
+    <p>Murid diurutkan berdasarkan nilai, laki-laki dan perempuan diselang-seling, lalu disebar ke kelas yang paling sedikit isinya. Hasilnya setiap kelas seimbang jumlah, jenis kelamin, dan kemampuannya.</p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" value="batal">Batal</button>
+      <button class="btn btn-ghost" value="sisa">Hanya yang belum punya kelas</button>
+      <button class="btn btn-primary" value="ulang">Susun ulang semua</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-konfirmasi" class="modal">
+  <form method="dialog">
+    <h2>Konfirmasi</h2>
+    <p id="teks-konfirmasi"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" value="tidak">Batal</button>
+      <button class="btn btn-primary" value="ya">Ya, lanjutkan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-berkas" class="modal" style="width:min(720px,96vw)">
+  <form method="dialog">
+    <h2>Berkas</h2>
+    <div class="isi-berkas"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-unduh>⬇ Unduh</button>
+      <button class="btn btn-primary" value="tutup">Tutup</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="loading" class="loading" hidden></div>
+<div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
+
+<script>
+/* ============================================================================
+   MODE DEMO SPMB Online (runtime browser)
+   ----------------------------------------------------------------------------
+   Menjalankan KODE SERVER .gs YANG ASLI langsung di browser. Layanan Google
+   (SpreadsheetApp, DriveApp, dll.) diganti tiruan di memori:
+     - Spreadsheet  -> array 2 dimensi per sheet
+     - Drive        -> objek file & folder
+     - CacheService -> objek di memori (disalin ke sessionStorage)
+     - SHA-256      -> implementasi JavaScript sinkron (untuk hash password)
+     - PDF          -> HTML dokumen, diubah menjadi PDF sungguhan saat diunduh
+     - Excel        -> dibuat dengan SheetJS dari spreadsheet sementara
+   Data disimpan di akun Claude pengguna (db) bila tersedia, jika tidak di
+   localStorage, jika tidak hanya di memori.
+   ========================================================================== */
+(function () {
+  'use strict';
+  const KUNCI_LS = 'spmb-demo-v1';
+  const CDN = {
+    xlsx: 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+    h2p: 'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js'
+  };
+  const enc = new TextEncoder(), dec = new TextDecoder();
+
+  /* ---------- 1. Helper byte & base64 ---------- */
+  const keBytes = x => x instanceof Uint8Array ? x : typeof x === 'string' ? enc.encode(x) : new Uint8Array(x || []);
+  function b64Encode(bytes) {
+    bytes = keBytes(bytes);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function b64Decode(s) {
+    const bin = atob(String(s));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g, () => (Math.random() * 16 | 0).toString(16)));
+
+  /** SHA-256 sinkron (Utilities.computeDigest di Apps Script juga sinkron). */
+  function sha256(bytes) {
+    const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+      0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+      0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+      0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const l = bytes.length, n = ((l + 9 + 63) >> 6) << 6;
+    const m = new Uint8Array(n); m.set(bytes); m[l] = 0x80;
+    const bits = l * 8; m[n - 4] = bits >>> 24; m[n - 3] = (bits >>> 16) & 255; m[n - 2] = (bits >>> 8) & 255; m[n - 1] = bits & 255;
+    const w = new Uint32Array(64);
+    const rotr = (x, k) => (x >>> k) | (x << (32 - k));
+    for (let o = 0; o < n; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = (m[o + 4 * i] << 24) | (m[o + 4 * i + 1] << 16) | (m[o + 4 * i + 2] << 8) | m[o + 4 * i + 3];
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    const out = [];
+    H.forEach(x => out.push((x >>> 24) & 255, (x >>> 16) & 255, (x >>> 8) & 255, x & 255));
+    return out.map(b => (b > 127 ? b - 256 : b)); // byte bertanda, sama seperti Apps Script
+  }
+
+  /** CacheService tiruan: disalin ke sessionStorage agar login bertahan saat halaman dimuat ulang. */
+  const KUNCI_CACHE = 'spmb-demo-cache';
+  let cacheStore = {};
+  try { cacheStore = JSON.parse(sessionStorage.getItem(KUNCI_CACHE) || '{}'); } catch (e) { cacheStore = {}; }
+  const simpanCache = () => { try { sessionStorage.setItem(KUNCI_CACHE, JSON.stringify(cacheStore)); } catch (e) { /* abaikan */ } };
+
+  /* ---------- 2. Tiruan Google Sheets ---------- */
+  let DATA = null;            // { sheets:{nama:[[...]]}, props:{}, folders:{}, files:{} }
+  const tempSS = {};          // spreadsheet sementara (ekspor Excel)
+
+  function sheetObj(store, nama) {
+    const rows = () => store[nama];
+    const range = (r, c, nr = 1, nc = 1) => {
+      const R = {
+        getValues() {
+          const o = [];
+          for (let i = 0; i < nr; i++) {
+            const row = [];
+            for (let j = 0; j < nc; j++) { const v = (rows()[r - 1 + i] || [])[c - 1 + j]; row.push(v === undefined || v === null ? '' : v); }
+            o.push(row);
+          }
+          return o;
+        },
+        setValues(v) {
+          for (let i = 0; i < nr; i++) {
+            rows()[r - 1 + i] = rows()[r - 1 + i] || [];
+            for (let j = 0; j < nc; j++) rows()[r - 1 + i][c - 1 + j] = v[i][j];
+          }
+          return R;
+        },
+        setValue(v) { return R.setValues([[v]]); }
+      };
+      ['setNumberFormat', 'setNumberFormats', 'setFontWeight', 'setBackground', 'setFontColor', 'setFontSize', 'setBorder']
+        .forEach(k => { R[k] = () => R; });
+      return R;
+    };
+    return {
+      getRange: (a, b, c, d) => (typeof a === 'string' ? range(1, 1) : range(a, b, c, d)),
+      getLastRow() { const d = rows(); let n = d.length; while (n > 0 && (!d[n - 1] || d[n - 1].every(x => x === '' || x == null))) n--; return n; },
+      getMaxRows: () => 1000, setFrozenRows() {}, autoResizeColumns() {},
+      deleteRow(r) { rows().splice(r - 1, 1); },
+      getName: () => nama,
+      setName(n) { store[n] = store[nama]; delete store[nama]; nama = n; }
+    };
+  }
+  function ssObj(store, id) {
+    return {
+      getId: () => id,
+      getSheetByName: n => (store[n] ? sheetObj(store, n) : null),
+      insertSheet(n) { store[n] = []; return sheetObj(store, n); },
+      getSheets: () => Object.keys(store).map(n => sheetObj(store, n)),
+      deleteSheet(s) { delete store[s.getName()]; }
+    };
+  }
+
+  /* ---------- 3. Tiruan Google Drive ---------- */
+  function folderObj(id) {
+    const f = DATA.folders[id];
+    return {
+      getId: () => id, isTrashed: () => !!f.trashed,
+      getFoldersByName(n) {
+        const hit = Object.keys(DATA.folders).filter(k => DATA.folders[k].parent === id && DATA.folders[k].name === n);
+        let i = 0;
+        return { hasNext: () => i < hit.length, next: () => folderObj(hit[i++]) };
+      },
+      createFolder(n) { const k = 'FD' + uuid().slice(0, 8); DATA.folders[k] = { name: n, parent: id }; return folderObj(k); },
+      createFile(blob) {
+        const k = 'FL' + uuid().replace(/-/g, '').slice(0, 10);
+        DATA.files[k] = { name: blob.name, mime: blob.mime, html: blob.html || '', b64: blob.html ? '' : b64Encode(blob.bytes), folder: id };
+        return fileObj(k);
+      }
+    };
+  }
+  function fileObj(id) {
+    const f = () => {
+      const x = DATA.files[id];
+      if (!x) throw new Error('Berkas demo tidak ditemukan (berkas besar tidak disimpan permanen di mode demo).');
+      return x;
+    };
+    return {
+      getId: () => id, getUrl: () => '#berkas-' + id, getName: () => f().name,
+      setTrashed(v) { if (DATA.files[id]) DATA.files[id].trashed = v; },
+      getBlob: () => ({ getContentType: () => f().mime, getBytes: () => (f().html ? enc.encode(f().html) : b64Decode(f().b64)) })
+    };
+  }
+
+  /* ---------- 4. Layanan Apps Script tiruan ---------- */
+  const SVC = {
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ssObj(DATA.sheets, 'DEMO'),
+      openById: id => (tempSS[id] ? ssObj(tempSS[id], id) : ssObj(DATA.sheets, 'DEMO')),
+      getUi() { throw new Error('UI spreadsheet tidak tersedia di demo'); },
+      create() { const id = 'TMP' + uuid().slice(0, 8); tempSS[id] = { Sheet1: [] }; return ssObj(tempSS[id], id); },
+      flush() {}
+    },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => DATA.props[k] || null, setProperty: (k, v) => { DATA.props[k] = v; } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => ({
+      get(k) { const x = cacheStore[k]; if (!x) return null; if (x.exp < Date.now()) { delete cacheStore[k]; return null; } return x.v; },
+      put(k, v, detik) { cacheStore[k] = { v: String(v), exp: Date.now() + (detik || 600) * 1000 }; simpanCache(); },
+      remove(k) { delete cacheStore[k]; simpanCache(); }
+    }) },
+    Logger: { log: m => console.log('[GAS]', m) },
+    DriveApp: {
+      createFolder(n) { const k = 'FD' + uuid().slice(0, 8); DATA.folders[k] = { name: n, parent: 'ROOT' }; return folderObj(k); },
+      getFolderById(id) { if (!DATA.folders[id]) throw new Error('folder tidak ada'); return folderObj(id); },
+      getFileById(id) {
+        if (tempSS[id]) return { setTrashed() { delete tempSS[id]; } };
+        return fileObj(id);
+      }
+    },
+    Utilities: {
+      getUuid: uuid,
+      DigestAlgorithm: { SHA_256: 'SHA_256' }, Charset: { UTF_8: 'UTF_8' },
+      computeDigest: (alg, s) => sha256(enc.encode(String(s))),
+      formatDate(d, tz, pola) {
+        const p = {};
+        new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+          .formatToParts(d).forEach(x => { p[x.type] = x.value; });
+        if (p.hour === '24') p.hour = '00';
+        return pola.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day)
+          .replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
+      },
+      base64Decode: b64Decode,
+      base64Encode: b64Encode,
+      newBlob(data, mime, name) {
+        const isHtml = typeof data === 'string';
+        return {
+          bytes: isHtml ? null : keBytes(data), html: isHtml ? data : '', mime, name,
+          // HTML -> "PDF": di demo isinya tetap HTML, diubah menjadi PDF asli saat diunduh.
+          getAs(m) { return Object.assign({}, this, { mime: m, getAs: this.getAs, setName: this.setName, getBytes: this.getBytes }); },
+          setName(n) { this.name = n; return this; },
+          getBytes() { return this.html ? enc.encode(this.html) : this.bytes; }
+        };
+      }
+    },
+    UrlFetchApp: {
+      fetch(url) {
+        const m = String(url).match(/spreadsheets\/d\/([^/]+)\/export/);
+        if (!m || !tempSS[m[1]] || !window.XLSX) return { getResponseCode: () => 500 };
+        const wb = XLSX.utils.book_new();
+        Object.keys(tempSS[m[1]]).forEach(n => {
+          const ws = XLSX.utils.aoa_to_sheet(tempSS[m[1]][n].map(r => (r || []).map(v => (v == null ? '' : v))));
+          ws['!cols'] = [12, 14, 26, 14, 26, 36, 10, 20, 10, 40].map(w => ({ wch: w }));
+          XLSX.utils.book_append_sheet(wb, ws, n.slice(0, 31));
+        });
+        const bytes = new Uint8Array(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
+        return { getResponseCode: () => 200, getBlob: () => SVC.Utilities.newBlob(bytes, 'application/vnd.ms-excel', 'x.xlsx') };
+      }
+    },
+    ScriptApp: { getOAuthToken: () => 'DEMO', getService: () => ({ getUrl: () => '' }) },
+    MimeType: { HTML: 'text/html', PDF: 'application/pdf', MICROSOFT_EXCEL: 'application/vnd.ms-excel' },
+    HtmlService: {}
+  };
+
+  /* ---------- 5. Kode server .gs asli (disisipkan saat build) ---------- */
+  const SERVER = (function (SpreadsheetApp, PropertiesService, LockService, CacheService, Logger, DriveApp, Utilities,
+                            UrlFetchApp, ScriptApp, MimeType, HtmlService) {
+    /**
+ * ============================================================================
+ *  Auth.gs  (LOGIN ADMIN & PANITIA)
+ *  ----------------------------------------------------------------------------
+ *  Web app SPMB bisa dibuka siapa saja (calon murid perlu mendaftar dan cek
+ *  status). Karena itu halaman panitia dilindungi login sendiri:
+ *
+ *   - Password TIDAK disimpan apa adanya. Yang disimpan: salt acak + hash
+ *     SHA-256 yang diulang 1000 kali (lihat hashPassword_).
+ *   - Login berhasil menghasilkan token acak yang disimpan di CacheService
+ *     selama 6 jam. Setiap API panitia wajib mengirim token ini.
+ *   - Percobaan login gagal dibatasi 5 kali per 10 menit per username.
+ *
+ *  Peran:
+ *   - admin   : semua menu, termasuk pengaturan, pengguna, pembagian kelas
+ *   - panitia : dashboard, verifikasi, daftar ulang, atur kelas manual, ekspor
+ * ============================================================================
+ */
+
+/** Ubah array byte (bertanda -128..127 di Apps Script) menjadi teks heksadesimal. */
+function keHex_(bytes) {
+  return bytes.map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/**
+ * Hash password dengan salt, diulang CONFIG.ITERASI_HASH kali.
+ * Pengulangan membuat serangan tebak password jauh lebih lambat.
+ */
+function hashPassword_(password, salt) {
+  let h = salt + ':' + password;
+  for (let i = 0; i < CONFIG.ITERASI_HASH; i++) {
+    h = keHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h, Utilities.Charset.UTF_8));
+  }
+  return h;
+}
+
+/** Validasi kekuatan password minimal. */
+function validPassword_(p) {
+  p = String(p || '');
+  if (p.length < 8) throw new Error('Password minimal 8 karakter.');
+  if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) throw new Error('Password harus memuat huruf dan angka.');
+  return p;
+}
+
+/** Buat pengguna langsung (dipakai setup). */
+function buatPengguna_(username, nama, peran, password) {
+  const salt = Utilities.getUuid();
+  appendObject_(CONFIG.SHEETS.PENGGUNA, {
+    Username: username, Nama: nama, Peran: peran, Salt: salt,
+    Hash: hashPassword_(password, salt), Aktif: 'Ya', DibuatPada: nowString_()
+  });
+}
+
+/** Daftar pengguna TANPA salt & hash (aman dikirim ke browser). */
+function daftarPengguna_() {
+  return readAll_(CONFIG.SHEETS.PENGGUNA).map(function (u) {
+    return { Username: u.Username, Nama: u.Nama, Peran: u.Peran, Aktif: u.Aktif, DibuatPada: u.DibuatPada };
+  });
+}
+
+/**
+ * API publik: login.
+ * @return {{token:string, username:string, nama:string, peran:string}}
+ */
+function login(username, password) {
+  const uname = String(username || '').trim().toLowerCase();
+  cekBatas_('login_' + uname, CONFIG.BATAS_LOGIN);
+  const u = findById_(CONFIG.SHEETS.PENGGUNA, uname);
+  // Pesan sengaja dibuat sama agar tidak membocorkan username mana yang ada.
+  if (!u || u.Aktif !== 'Ya' || hashPassword_(String(password || ''), u.Salt) !== u.Hash) {
+    throw new Error('Username atau password salah.');
+  }
+  resetBatas_('login_' + uname);
+  const token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  const sesi = { username: u.Username, nama: u.Nama, peran: u.Peran };
+  CacheService.getScriptCache().put('sesi_' + token, JSON.stringify(sesi), CONFIG.SESI_DETIK);
+  catatLog_(u.Username, 'Login', 'Masuk ke panel');
+  return Object.assign({ token: token }, sesi);
+}
+
+/** API: keluar (hapus token). */
+function logout(token) {
+  CacheService.getScriptCache().remove('sesi_' + token);
+  return true;
+}
+
+/**
+ * Pastikan token valid. Dipanggil di AWAL setiap API panitia.
+ * @param {string} token
+ * @param {boolean} wajibAdmin true jika hanya admin yang boleh
+ * @return {{username, nama, peran}}
+ */
+function sesi_(token, wajibAdmin) {
+  const cache = CacheService.getScriptCache();
+  const raw = token ? cache.get('sesi_' + token) : null;
+  if (!raw) throw new Error('SESI_HABIS: Sesi berakhir, silakan masuk lagi.');
+  const s = JSON.parse(raw);
+  cache.put('sesi_' + token, raw, CONFIG.SESI_DETIK); // perpanjang sesi selama masih aktif
+  if (wajibAdmin && s.peran !== 'admin') throw new Error('Menu ini hanya untuk admin.');
+  return s;
+}
+
+/**
+ * API admin: tambah / ubah pengguna.
+ * @param {{Username, Nama, Peran, Aktif, Password?, baru:boolean}} data
+ */
+function simpanPengguna(token, data) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const uname = String(data.Username || '').trim().toLowerCase();
+    if (!/^[a-z0-9_.]{3,20}$/.test(uname)) throw new Error('Username 3-20 karakter: huruf kecil, angka, titik, garis bawah.');
+    const lama = findById_(CONFIG.SHEETS.PENGGUNA, uname);
+    if (data.baru && lama) throw new Error('Username "' + uname + '" sudah dipakai.');
+    if (!data.baru && !lama) throw new Error('Pengguna tidak ditemukan.');
+    const peran = pilihan_(data.Peran, CONFIG.PERAN, 'Peran');
+    const aktif = data.Aktif === 'Tidak' ? 'Tidak' : 'Ya';
+    if (lama && uname === s.username && (peran !== 'admin' || aktif !== 'Ya')) {
+      throw new Error('Kamu tidak bisa menurunkan peran atau menonaktifkan akunmu sendiri.');
+    }
+    let salt = lama ? lama.Salt : Utilities.getUuid();
+    let hash = lama ? lama.Hash : '';
+    if (data.Password || !lama) {
+      salt = Utilities.getUuid();
+      hash = hashPassword_(validPassword_(data.Password), salt);
+    }
+    upsert_(CONFIG.SHEETS.PENGGUNA, {
+      Username: uname, Nama: wajib_(data.Nama, 'Nama', 60), Peran: peran, Salt: salt, Hash: hash,
+      Aktif: aktif, DibuatPada: lama ? lama.DibuatPada : nowString_()
+    });
+    catatLog_(s.username, lama ? 'Ubah pengguna' : 'Tambah pengguna', uname + ' (' + peran + ')');
+    return daftarPengguna_();
+  });
+}
+
+/** API admin: hapus pengguna (tidak boleh diri sendiri). */
+function hapusPengguna(token, username) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    if (username === s.username) throw new Error('Tidak bisa menghapus akun sendiri.');
+    if (!deleteById_(CONFIG.SHEETS.PENGGUNA, username)) throw new Error('Pengguna tidak ditemukan.');
+    catatLog_(s.username, 'Hapus pengguna', username);
+    return daftarPengguna_();
+  });
+}
+
+/** API: ganti password sendiri. */
+function gantiPassword(token, lama, baru) {
+  const s = sesi_(token, false);
+  return withLock_(function () {
+    const u = findById_(CONFIG.SHEETS.PENGGUNA, s.username);
+    if (hashPassword_(String(lama || ''), u.Salt) !== u.Hash) throw new Error('Password lama salah.');
+    u.Salt = Utilities.getUuid();
+    u.Hash = hashPassword_(validPassword_(baru), u.Salt);
+    upsert_(CONFIG.SHEETS.PENGGUNA, u);
+    catatLog_(s.username, 'Ganti password', '');
+    return true;
+  });
+}
+
+/**
+ * ============================================================================
+ *  Code.gs  (PINTU MASUK WEB APP)
+ *  ----------------------------------------------------------------------------
+ *  Satu URL untuk semua orang:
+ *   - Calon murid / orang tua : info SPMB, daftar, cek status, perbaiki data
+ *   - Panitia & admin         : login lalu masuk panel
+ *  Web app di-deploy dengan akses "Siapa saja" (ANYONE_ANONYMOUS) agar calon
+ *  murid tidak perlu akun Google. Panel panitia dilindungi login (Auth.gs).
+ * ============================================================================
+ */
+
+function doGet(e) {
+  const t = HtmlService.createTemplateFromFile('Index');
+  t.appName = CONFIG.APP_NAME;
+  t.version = CONFIG.VERSION;
+  return t.evaluate()
+    .setTitle(CONFIG.APP_NAME + ' | Penerimaan Murid Baru')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1');
+}
+
+/** <?!= include('Styles'); ?> */
+function include(namaFile) {
+  return HtmlService.createHtmlOutputFromFile(namaFile).getContent();
+}
+
+/**
+ * ============================================================================
+ *  Config.gs
+ *  ----------------------------------------------------------------------------
+ *  Konstanta aplikasi SPMB (Sistem Penerimaan Murid Baru).
+ *
+ *  Catatan regulasi: jalur dan persentase kuota bawaan mengikuti contoh
+ *  jenjang SMP pada Permendikdasmen No. 3 Tahun 2025 (domisili min 40%,
+ *  afirmasi min 20%, prestasi min 25%, mutasi maks 5%). Persentase akhir
+ *  ditetapkan pemerintah daerah, jadi kuota WAJIB disesuaikan dengan juknis
+ *  daerah masing-masing lewat menu Pengaturan.
+ * ============================================================================
+ */
+
+const CONFIG = Object.freeze({
+
+  APP_NAME: 'SPMB Online',
+  VERSION: '1.0.0',
+  TIMEZONE: 'Asia/Jakarta',
+
+  SHEETS: Object.freeze({
+    PENGATURAN: 'Pengaturan',
+    PERIODE: 'Periode',
+    JALUR: 'Jalur',
+    PENDAFTAR: 'Pendaftar',
+    KELAS: 'Kelas',
+    PENGGUNA: 'Pengguna',
+    LOG: 'Log'
+  }),
+
+  /** Struktur kolom. Kolom pertama = kunci. Tambah kolom baru hanya di akhir. */
+  HEADERS: Object.freeze({
+    Pengaturan: ['Kunci', 'Nilai'],
+    Periode: ['Kode', 'Nama', 'Mulai', 'Selesai', 'Pengumuman', 'InfoDaftarUlang', 'Buka', 'Aktif', 'DibuatPada'],
+    Jalur: ['ID', 'Periode', 'Nama', 'Kuota', 'Keterangan', 'PakaiNilai', 'Aktif'],
+    Pendaftar: ['ID', 'Periode', 'NoDaftar', 'Urut', 'Jalur', 'NISN', 'NIK', 'Nama', 'JK', 'TempatLahir',
+                'TanggalLahir', 'Agama', 'AsalSekolah', 'Alamat', 'NamaAyah', 'NamaIbu', 'NoHP', 'Email',
+                'Nilai', 'Prestasi', 'Berkas', 'Status', 'Catatan', 'Verifikator', 'TglVerifikasi',
+                'DaftarUlang', 'TglDaftarUlang', 'Kelas', 'DibuatPada', 'DiubahPada'],
+    Kelas: ['ID', 'Periode', 'Nama', 'Kapasitas', 'WaliKelas'],
+    Pengguna: ['Username', 'Nama', 'Peran', 'Salt', 'Hash', 'Aktif', 'DibuatPada'],
+    Log: ['Waktu', 'Username', 'Aksi', 'Detail']
+  }),
+
+  /** Format angka per kolom. Kolom lain teks "@" (NIK/NISN tetap dengan nol di depan). */
+  FORMAT_ANGKA: Object.freeze({ Urut: '0', Kuota: '0', Kapasitas: '0', Nilai: '0.00' }),
+
+  STATUS: Object.freeze(['Menunggu', 'Revisi', 'Diterima', 'Ditolak']),
+  PERAN: Object.freeze(['admin', 'panitia']),
+  AGAMA: Object.freeze(['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Konghucu', 'Kepercayaan']),
+
+  /** Berkas yang diunggah calon murid. wajib = harus ada saat mendaftar. */
+  BERKAS: Object.freeze([
+    { key: 'kk', label: 'Kartu Keluarga', wajib: true },
+    { key: 'akta', label: 'Akta Kelahiran', wajib: true },
+    { key: 'foto', label: 'Pas Foto', wajib: true },
+    { key: 'rapor', label: 'Rapor / Ijazah / SKL', wajib: false },
+    { key: 'pendukung', label: 'Dokumen Pendukung Jalur (KIP/PKH, sertifikat prestasi, surat mutasi)', wajib: false }
+  ]),
+  MAX_BERKAS_BYTES: 2 * 1024 * 1024,
+  MIME_BERKAS: Object.freeze(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+
+  /** Jalur bawaan (contoh SMP, daya tampung 192 = 6 kelas x 32). Sesuaikan juknis daerah. */
+  JALUR_DEFAULT: Object.freeze([
+    { Nama: 'Domisili', Kuota: 96, PakaiNilai: 'Tidak', Keterangan: 'Calon murid yang berdomisili di wilayah yang ditetapkan pemerintah daerah. Wajib Kartu Keluarga.' },
+    { Nama: 'Afirmasi', Kuota: 39, PakaiNilai: 'Tidak', Keterangan: 'Calon murid dari keluarga ekonomi tidak mampu dan penyandang disabilitas. Lampirkan KIP/PKH/DTKS.' },
+    { Nama: 'Prestasi', Kuota: 48, PakaiNilai: 'Ya', Keterangan: 'Prestasi akademik, nonakademik, atau kepemimpinan. Diurutkan berdasarkan nilai.' },
+    { Nama: 'Mutasi', Kuota: 9, PakaiNilai: 'Tidak', Keterangan: 'Perpindahan tugas orang tua/wali atau anak guru. Lampirkan surat penugasan.' }
+  ]),
+  JUMLAH_KELAS_DEFAULT: 6,
+  KAPASITAS_KELAS_DEFAULT: 32,
+  NAMA_KELAS_DEFAULT: 'VII',
+
+  PENGATURAN_DEFAULT: Object.freeze({
+    NamaSekolah: 'Sekolah Saya', Jenjang: 'SMP', NPSN: '', Alamat: 'Alamat sekolah', Kota: 'Bandung',
+    Telepon: '', Email: '', KepalaSekolah: 'Nama Kepala Sekolah', PrefixNomor: 'SPMB'
+  }),
+
+  /** Keamanan */
+  SESI_DETIK: 6 * 60 * 60,         // sesi login 6 jam (diperpanjang setiap aktivitas)
+  ITERASI_HASH: 1000,              // hash password diulang agar lebih sulit ditebak
+  BATAS_LOGIN: 5,                  // percobaan login gagal per 10 menit per username
+  BATAS_CEK: 15,                   // percobaan cek status per 10 menit per nomor
+  JENDELA_BATAS_DETIK: 600,
+
+  FOLDER_UTAMA: 'SPMB Online',
+  NAMA_BULAN: Object.freeze(['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
+                             'September', 'Oktober', 'November', 'Desember']),
+  PROP: Object.freeze({ SPREADSHEET_ID: 'SPREADSHEET_ID', FOLDER_UTAMA_ID: 'FOLDER_UTAMA_ID' })
+});
+
+/**
+ * ============================================================================
+ *  Kelas.gs  (PEMBAGIAN KELAS)
+ *  ----------------------------------------------------------------------------
+ *  Hanya murid berstatus Diterima DAN sudah Daftar Ulang yang dibagi ke kelas.
+ *
+ *  Pembagian otomatis dirancang agar setiap kelas:
+ *   - jumlah muridnya hampir sama,
+ *   - komposisi laki-laki dan perempuan seimbang,
+ *   - kemampuan (nilai) tersebar merata, bukan kelas unggulan.
+ *  Caranya: murid diurutkan dari nilai tertinggi, laki-laki dan perempuan
+ *  diselang-seling, lalu setiap murid masuk ke kelas yang paling sedikit
+ *  muridnya (bila seri, kelas yang paling sedikit murid sejenis kelaminnya).
+ * ============================================================================
+ */
+
+function kelasPeriode_(periode) {
+  return readAll_(CONFIG.SHEETS.KELAS).filter(function (k) { return k.Periode === periode; })
+    .sort(function (a, b) { return String(a.Nama).localeCompare(String(b.Nama)); });
+}
+
+/** API admin: tambah / ubah kelas. */
+function simpanKelas(token, data) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    if (!findById_(CONFIG.SHEETS.PERIODE, data.Periode)) throw new Error('Periode tidak ditemukan.');
+    const lama = data.ID ? findById_(CONFIG.SHEETS.KELAS, data.ID) : null;
+    const nama = wajib_(data.Nama, 'Nama kelas', 20);
+    const kap = Number(data.Kapasitas);
+    if (!Number.isInteger(kap) || kap < 1 || kap > 60) throw new Error('Kapasitas kelas 1-60.');
+    if (kelasPeriode_(data.Periode).some(function (k) { return k.ID !== data.ID && k.Nama === nama; })) {
+      throw new Error('Kelas ' + nama + ' sudah ada.');
+    }
+    const isi = muridKelas_(data.Periode, lama ? lama.Nama : nama).length;
+    if (kap < isi) throw new Error('Kapasitas tidak boleh lebih kecil dari jumlah murid (' + isi + ').');
+    if (lama && lama.Nama !== nama) {
+      // Ganti nama kelas: perbarui juga kolom Kelas di data murid.
+      muridKelas_(data.Periode, lama.Nama).forEach(function (p) { p.Kelas = nama; upsert_(CONFIG.SHEETS.PENDAFTAR, p); });
+    }
+    upsert_(CONFIG.SHEETS.KELAS, { ID: lama ? lama.ID : generateId_('KLS'), Periode: data.Periode, Nama: nama,
+                                   Kapasitas: kap, WaliKelas: cleanText_(data.WaliKelas, 80) });
+    catatLog_(s.username, lama ? 'Ubah kelas' : 'Tambah kelas', nama);
+    return { kelas: kelasPeriode_(data.Periode), pendaftar: pendaftarPeriode_(data.Periode) };
+  });
+}
+
+/** API admin: hapus kelas kosong. */
+function hapusKelas(token, id) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const k = findById_(CONFIG.SHEETS.KELAS, id);
+    if (!k) throw new Error('Kelas tidak ditemukan.');
+    if (muridKelas_(k.Periode, k.Nama).length) throw new Error('Kosongkan dulu murid di kelas ' + k.Nama + '.');
+    deleteById_(CONFIG.SHEETS.KELAS, id);
+    catatLog_(s.username, 'Hapus kelas', k.Nama);
+    return kelasPeriode_(k.Periode);
+  });
+}
+
+function muridKelas_(periode, namaKelas) {
+  return readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (p) { return p.Periode === periode && p.Kelas === namaKelas; });
+}
+function pendaftarPeriode_(periode) {
+  return readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (p) { return p.Periode === periode; })
+    .sort(function (a, b) { return Number(b.Urut) - Number(a.Urut); });
+}
+
+/**
+ * API: pindahkan satu murid ke kelas tertentu (atau '' untuk mengosongkan).
+ * Boleh dilakukan admin maupun panitia.
+ */
+function aturKelas(token, id, namaKelas) {
+  const s = sesi_(token, false);
+  return withLock_(function () {
+    const p = findById_(CONFIG.SHEETS.PENDAFTAR, id);
+    if (!p) throw new Error('Data murid tidak ditemukan.');
+    if (namaKelas) {
+      if (p.Status !== 'Diterima' || p.DaftarUlang !== 'Sudah') throw new Error('Hanya murid diterima yang sudah daftar ulang yang bisa diberi kelas.');
+      const k = kelasPeriode_(p.Periode).filter(function (x) { return x.Nama === namaKelas; })[0];
+      if (!k) throw new Error('Kelas tidak ditemukan.');
+      const isi = muridKelas_(p.Periode, namaKelas).filter(function (x) { return x.ID !== id; }).length;
+      if (isi >= Number(k.Kapasitas)) throw new Error('Kelas ' + namaKelas + ' sudah penuh.');
+    }
+    p.Kelas = namaKelas || '';
+    p.DiubahPada = nowString_();
+    upsert_(CONFIG.SHEETS.PENDAFTAR, p);
+    catatLog_(s.username, 'Atur kelas', p.NoDaftar + ' -> ' + (namaKelas || '(kosong)'));
+    return p;
+  });
+}
+
+/**
+ * API admin: bagi kelas otomatis.
+ * @param {boolean} ulang true = susun ulang semua murid, false = hanya yang belum punya kelas
+ * @return {{pendaftar:Object[], dibagi:number, tersisa:number}}
+ */
+function bagiKelasOtomatis(token, periode, ulang) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const kelas = kelasPeriode_(periode);
+    if (!kelas.length) throw new Error('Belum ada kelas di periode ini.');
+    const semua = pendaftarPeriode_(periode);
+    const siap = semua.filter(function (p) { return p.Status === 'Diterima' && p.DaftarUlang === 'Sudah'; });
+    if (ulang) siap.forEach(function (p) { p.Kelas = ''; });
+
+    // Hitung isi awal tiap kelas (murid yang tidak ikut dibagi ulang).
+    const isi = {};
+    kelas.forEach(function (k) { isi[k.Nama] = { L: 0, P: 0 }; });
+    siap.filter(function (p) { return p.Kelas && isi[p.Kelas]; }).forEach(function (p) { isi[p.Kelas][p.JK]++; });
+
+    // Urutkan nilai tertinggi dulu, lalu selang-seling L dan P.
+    const urut = function (a, b) { return (Number(b.Nilai) || 0) - (Number(a.Nilai) || 0) || String(a.Nama).localeCompare(String(b.Nama)); };
+    const antre = siap.filter(function (p) { return !p.Kelas; });
+    const L = antre.filter(function (p) { return p.JK === 'L'; }).sort(urut);
+    const P = antre.filter(function (p) { return p.JK === 'P'; }).sort(urut);
+    const gabung = [];
+    while (L.length || P.length) { if (L.length) gabung.push(L.shift()); if (P.length) gabung.push(P.shift()); }
+
+    let dibagi = 0;
+    gabung.forEach(function (p) {
+      const pilihan = kelas.filter(function (k) { return isi[k.Nama].L + isi[k.Nama].P < Number(k.Kapasitas); })
+        .sort(function (a, b) {
+          const ta = isi[a.Nama].L + isi[a.Nama].P, tb = isi[b.Nama].L + isi[b.Nama].P;
+          return ta - tb || isi[a.Nama][p.JK] - isi[b.Nama][p.JK];
+        })[0];
+      if (!pilihan) return; // semua kelas penuh
+      p.Kelas = pilihan.Nama;
+      isi[pilihan.Nama][p.JK]++;
+      dibagi++;
+    });
+
+    // Tulis perubahan (hanya baris yang berubah).
+    const awal = {};
+    readAll_(CONFIG.SHEETS.PENDAFTAR).forEach(function (p) { awal[p.ID] = p.Kelas; });
+    siap.forEach(function (p) {
+      if (awal[p.ID] !== p.Kelas) { p.DiubahPada = nowString_(); upsert_(CONFIG.SHEETS.PENDAFTAR, p); }
+    });
+    const tersisa = siap.filter(function (p) { return !p.Kelas; }).length;
+    catatLog_(s.username, 'Bagi kelas otomatis', (ulang ? 'Susun ulang, ' : '') + dibagi + ' murid dibagi, ' + tersisa + ' tersisa');
+    return { pendaftar: pendaftarPeriode_(periode), dibagi: dibagi, tersisa: tersisa };
+  });
+}
+
+/**
+ * ============================================================================
+ *  Laporan.gs  (BUKTI PENDAFTARAN PDF & EKSPOR EXCEL)
+ * ============================================================================
+ */
+
+/** Membuat PDF bukti pendaftaran untuk satu pendaftar. */
+function buatPdfBukti_(p) {
+  const set = pengaturan_();
+  const periode = findById_(CONFIG.SHEETS.PERIODE, p.Periode) || {};
+  let berkas = {};
+  try { berkas = JSON.parse(p.Berkas || '{}'); } catch (e) { /* abaikan */ }
+  const e = esc_;
+  const baris = function (l, v) {
+    return '<tr><td style="padding:6px 8px;border:1px solid #cbd5e1;background:#eff6ff;width:36%;font-weight:bold">' + l +
+           '</td><td style="padding:6px 8px;border:1px solid #cbd5e1">' + v + '</td></tr>';
+  };
+  const html = '<html><head><meta charset="utf-8"></head><body style="font-family:Arial,sans-serif;font-size:12px;margin:28px;color:#0f172a">' +
+    '<div style="text-align:center;border-bottom:3px solid #1d4ed8;padding-bottom:8px">' +
+    '<div style="font-size:17px;font-weight:bold">' + e(String(set.NamaSekolah).toUpperCase()) + '</div>' +
+    '<div>' + e(set.Alamat) + ', ' + e(set.Kota) + (set.Telepon ? ' &middot; Telp. ' + e(set.Telepon) : '') + '</div></div>' +
+    '<div style="text-align:center;margin:16px 0 4px;font-size:15px;font-weight:bold">BUKTI PENDAFTARAN</div>' +
+    '<div style="text-align:center;margin-bottom:14px">' + e(periode.Nama || '') + '</div>' +
+    '<div style="text-align:center;margin-bottom:14px"><span style="display:inline-block;border:2px dashed #1d4ed8;padding:8px 18px;font-size:20px;font-weight:bold;letter-spacing:1px">' +
+    e(p.NoDaftar) + '</span></div>' +
+    '<table style="width:100%;border-collapse:collapse">' +
+    baris('Nama Lengkap', e(p.Nama)) + baris('NISN', e(p.NISN)) +
+    baris('Jenis Kelamin', p.JK === 'L' ? 'Laki-laki' : 'Perempuan') +
+    baris('Tempat, Tanggal Lahir', e(p.TempatLahir) + ', ' + e(tanggalIndo_(p.TanggalLahir))) +
+    baris('Asal Sekolah', e(p.AsalSekolah)) + baris('Jalur', e(p.Jalur)) +
+    (p.Nilai !== '' ? baris('Nilai Rata-rata', e(p.Nilai)) : '') +
+    baris('Tanggal Daftar', e(p.DibuatPada)) +
+    baris('Berkas', CONFIG.BERKAS.map(function (b) { return (berkas[b.key] ? '&#9745; ' : '&#9744; ') + e(b.label); }).join('<br>')) +
+    '</table>' +
+    '<div style="margin-top:16px;padding:10px;background:#f1f5f9;border-radius:6px;font-size:11px">' +
+    '<b>Penting:</b> simpan nomor pendaftaran dan tanggal lahir untuk mengecek status di halaman SPMB. ' +
+    'Pengumuman hasil seleksi: <b>' + e(tanggalIndo_(periode.Pengumuman)) + '</b>.</div>' +
+    '<table style="width:100%;margin-top:26px"><tr><td style="width:55%"></td><td>' + e(set.Kota) + ', ' +
+    e(tanggalIndo_(todayString_())) + '<br>Panitia SPMB,<br><br><br><br>(...............................)</td></tr></table>' +
+    '</body></html>';
+  const nama = namaFileAman_('Bukti ' + p.NoDaftar + ' ' + p.Nama) + '.pdf';
+  const pdf = Utilities.newBlob(html, MimeType.HTML, 'bukti.html').getAs(MimeType.PDF).setName(nama);
+  return { namaFile: nama, mimeType: MimeType.PDF, base64: Utilities.base64Encode(pdf.getBytes()) };
+}
+
+/**
+ * API panitia: ekspor rekap periode ke Excel.
+ * Sheet: Semua Pendaftar, Rekap Jalur, lalu satu sheet per kelas.
+ */
+function eksporExcel(token, kodePeriode) {
+  const s = sesi_(token, false);
+  const periode = findById_(CONFIG.SHEETS.PERIODE, kodePeriode);
+  if (!periode) throw new Error('Periode tidak ditemukan.');
+  const data = pendaftarPeriode_(kodePeriode).sort(function (a, b) { return Number(a.Urut) - Number(b.Urut); });
+  const namaFile = namaFileAman_('Rekap SPMB ' + kodePeriode.replace('/', '-')) + '.xlsx';
+  const tmp = SpreadsheetApp.create('tmp_' + namaFile);
+  try {
+    const sh1 = tmp.getSheets()[0];
+    sh1.setName('Semua Pendaftar');
+    isiTabel_(sh1, 'DATA PENDAFTAR ' + periode.Nama.toUpperCase(),
+      ['No. Daftar', 'Nama', 'L/P', 'NISN', 'Tgl Lahir', 'Asal Sekolah', 'Jalur', 'Nilai', 'Status', 'Catatan', 'Daftar Ulang', 'Kelas', 'No. HP'],
+      data.map(function (p) {
+        return [p.NoDaftar, p.Nama, p.JK, p.NISN, p.TanggalLahir, p.AsalSekolah, p.Jalur, p.Nilai, p.Status, p.Catatan, p.DaftarUlang, p.Kelas, p.NoHP];
+      }));
+
+    const sh2 = tmp.insertSheet('Rekap Jalur');
+    isiTabel_(sh2, 'REKAP PER JALUR', ['Jalur', 'Kuota', 'Pendaftar', 'Diterima', 'Revisi', 'Ditolak', 'Menunggu', 'Daftar Ulang'],
+      jalurPeriode_(kodePeriode).map(function (j) {
+        const d = data.filter(function (p) { return p.Jalur === j.Nama; });
+        const n = function (st) { return d.filter(function (p) { return p.Status === st; }).length; };
+        return [j.Nama, j.Kuota, d.length, n('Diterima'), n('Revisi'), n('Ditolak'), n('Menunggu'),
+                d.filter(function (p) { return p.DaftarUlang === 'Sudah'; }).length];
+      }));
+
+    kelasPeriode_(kodePeriode).forEach(function (k) {
+      const murid = data.filter(function (p) { return p.Kelas === k.Nama; })
+        .sort(function (a, b) { return String(a.Nama).localeCompare(String(b.Nama)); });
+      isiTabel_(tmp.insertSheet('Kelas ' + k.Nama), 'DAFTAR MURID KELAS ' + k.Nama + (k.WaliKelas ? ' (Wali: ' + k.WaliKelas + ')' : ''),
+        ['No', 'No. Daftar', 'Nama', 'L/P', 'NISN', 'Asal Sekolah', 'Jalur'],
+        murid.map(function (p, i) { return [i + 1, p.NoDaftar, p.Nama, p.JK, p.NISN, p.AsalSekolah, p.Jalur]; }));
+    });
+    SpreadsheetApp.flush();
+
+    const resp = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + tmp.getId() + '/export?format=xlsx', {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() !== 200) throw new Error('Gagal membuat Excel (kode ' + resp.getResponseCode() + ').');
+    const blob = resp.getBlob().setName(namaFile);
+    catatLog_(s.username, 'Ekspor Excel', kodePeriode);
+    return { namaFile: namaFile, mimeType: MimeType.MICROSOFT_EXCEL, base64: Utilities.base64Encode(blob.getBytes()) };
+  } finally {
+    DriveApp.getFileById(tmp.getId()).setTrashed(true);
+  }
+}
+
+function isiTabel_(sh, judul, header, rows) {
+  sh.getRange(1, 1).setValue(judul).setFontWeight('bold').setFontSize(13);
+  sh.getRange(3, 1, 1, header.length).setValues([header]).setFontWeight('bold').setBackground('#1d4ed8').setFontColor('#ffffff');
+  if (rows.length) {
+    const r = sh.getRange(4, 1, rows.length, header.length);
+    r.setNumberFormat('@');
+    r.setValues(rows.map(function (row) { return row.map(function (v) { return v === null || v === undefined ? '' : String(v); }); }));
+    r.setBorder(true, true, true, true, true, true);
+  } else {
+    sh.getRange(4, 1).setValue('Belum ada data.');
+  }
+  sh.setFrozenRows(3);
+  sh.autoResizeColumns(1, header.length);
+}
+
+/**
+ * ============================================================================
+ *  Panitia.gs  (API PANEL: DATA, VERIFIKASI, DAFTAR ULANG, EDIT, HAPUS)
+ *  ----------------------------------------------------------------------------
+ *  Semua fungsi WAJIB diawali sesi_(token) untuk memastikan pemanggil sudah
+ *  login. Setiap perubahan dicatat di sheet Log.
+ *
+ *  Alur status pendaftar:
+ *      Menunggu --> Diterima --> (Daftar Ulang: Sudah) --> Kelas
+ *         |  ^
+ *         v  |  (pendaftar memperbaiki)
+ *       Revisi
+ *         |
+ *      Ditolak
+ * ============================================================================
+ */
+
+/**
+ * API: semua data panel untuk satu periode (pola anti-loading: satu panggilan).
+ * @param {string} token
+ * @param {string|null} kodePeriode null = periode aktif
+ */
+function getDataAdmin(token, kodePeriode) {
+  const s = sesi_(token, false);
+  const periodeList = daftarPeriode_();
+  const periode = periodeList.filter(function (p) { return p.Kode === kodePeriode; })[0] || periodeAktif_();
+  const data = {
+    user: s,
+    pengaturan: pengaturan_(),
+    periodeList: periodeList,
+    periode: periode.Kode,
+    jalur: jalurPeriode_(periode.Kode),
+    kelas: readAll_(CONFIG.SHEETS.KELAS).filter(function (k) { return k.Periode === periode.Kode; })
+      .sort(function (a, b) { return String(a.Nama).localeCompare(String(b.Nama)); }),
+    pendaftar: readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (p) { return p.Periode === periode.Kode; })
+      .sort(function (a, b) { return Number(b.Urut) - Number(a.Urut); }),
+    berkas: CONFIG.BERKAS,
+    agama: CONFIG.AGAMA,
+    hariIni: todayString_()
+  };
+  if (s.peran === 'admin') {
+    data.pengguna = daftarPengguna_();
+    data.log = readAll_(CONFIG.SHEETS.LOG).slice(-300).reverse();
+  }
+  return data;
+}
+
+function ambilPendaftar_(id) {
+  const p = findById_(CONFIG.SHEETS.PENDAFTAR, id);
+  if (!p) throw new Error('Data pendaftar tidak ditemukan.');
+  return p;
+}
+
+/**
+ * API: verifikasi pendaftar.
+ * @param {string} status Diterima | Revisi | Ditolak | Menunggu
+ * @param {string} catatan wajib untuk Revisi & Ditolak (alasan untuk pendaftar)
+ */
+function verifikasi(token, id, status, catatan) {
+  const s = sesi_(token, false);
+  return withLock_(function () {
+    const p = ambilPendaftar_(id);
+    pilihan_(status, CONFIG.STATUS, 'Status');
+    const cat = cleanText_(catatan, 500);
+    if ((status === 'Revisi' || status === 'Ditolak') && !cat) {
+      throw new Error('Tuliskan catatan/alasan agar pendaftar tahu apa yang harus dilakukan.');
+    }
+    if (status === 'Diterima' && p.Status !== 'Diterima') {
+      const jalur = jalurPeriode_(p.Periode).filter(function (j) { return j.Nama === p.Jalur; })[0];
+      const terisi = readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (x) {
+        return x.Periode === p.Periode && x.Jalur === p.Jalur && x.Status === 'Diterima';
+      }).length;
+      if (jalur && terisi >= Number(jalur.Kuota)) {
+        throw new Error('Kuota jalur ' + p.Jalur + ' sudah penuh (' + jalur.Kuota + ').');
+      }
+    }
+    if (status !== 'Diterima') { p.DaftarUlang = ''; p.TglDaftarUlang = ''; p.Kelas = ''; }
+    p.Status = status;
+    p.Catatan = cat;
+    p.Verifikator = s.nama;
+    p.TglVerifikasi = nowString_();
+    p.DiubahPada = nowString_();
+    upsert_(CONFIG.SHEETS.PENDAFTAR, p);
+    catatLog_(s.username, 'Verifikasi ' + status, p.NoDaftar + ' ' + p.Nama + (cat ? ': ' + cat : ''));
+    return p;
+  });
+}
+
+/** API: panitia mengubah data pendaftar (koreksi salah ketik, dll). */
+function ubahPendaftar(token, data, files) {
+  const s = sesi_(token, false);
+  return withLock_(function () {
+    const p = ambilPendaftar_(data.ID);
+    const bersih = validasiPendaftar_(data, p.Periode, p.ID);
+    let berkas = {};
+    try { berkas = JSON.parse(p.Berkas || '{}'); } catch (e) { /* abaikan */ }
+    berkas = simpanBerkas_(berkas, files, folderPendaftar_(p.Periode, p.NoDaftar, p.Nama));
+    const baru = Object.assign({}, p, bersih, { Berkas: JSON.stringify(berkas), DiubahPada: nowString_() });
+    if (baru.Jalur !== p.Jalur && p.Status === 'Diterima') throw new Error('Ubah status ke Menunggu dulu sebelum mengganti jalur.');
+    upsert_(CONFIG.SHEETS.PENDAFTAR, baru);
+    catatLog_(s.username, 'Ubah data pendaftar', p.NoDaftar);
+    return baru;
+  });
+}
+
+/** API: tandai daftar ulang (hanya untuk yang Diterima). */
+function daftarUlang(token, id, sudah) {
+  const s = sesi_(token, false);
+  return withLock_(function () {
+    const p = ambilPendaftar_(id);
+    if (p.Status !== 'Diterima') throw new Error('Daftar ulang hanya untuk pendaftar yang diterima.');
+    p.DaftarUlang = sudah ? 'Sudah' : 'Belum';
+    p.TglDaftarUlang = sudah ? nowString_() : '';
+    if (!sudah) p.Kelas = ''; // belum daftar ulang = belum mendapat kelas
+    p.DiubahPada = nowString_();
+    upsert_(CONFIG.SHEETS.PENDAFTAR, p);
+    catatLog_(s.username, 'Daftar ulang ' + p.DaftarUlang, p.NoDaftar + ' ' + p.Nama);
+    return p;
+  });
+}
+
+/** API admin: hapus pendaftar beserta berkasnya (misal data uji coba / ganda). */
+function hapusPendaftar(token, id) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const p = ambilPendaftar_(id);
+    let berkas = {};
+    try { berkas = JSON.parse(p.Berkas || '{}'); } catch (e) { /* abaikan */ }
+    Object.keys(berkas).forEach(function (k) { buangFile_(berkas[k].id); });
+    deleteById_(CONFIG.SHEETS.PENDAFTAR, id);
+    catatLog_(s.username, 'Hapus pendaftar', p.NoDaftar + ' ' + p.Nama);
+    return id;
+  });
+}
+
+/** API panitia: bukti pendaftaran (untuk dicetak saat pendaftar datang). */
+function unduhBuktiPanitia(token, id) {
+  sesi_(token, false);
+  return buatPdfBukti_(ambilPendaftar_(id));
+}
+
+/**
+ * ============================================================================
+ *  Pendaftaran.gs  (API PUBLIK: DAFTAR, CEK STATUS, PERBAIKI, BUKTI)
+ *  ----------------------------------------------------------------------------
+ *  Fungsi di file ini bisa dipanggil TANPA login karena dipakai calon murid.
+ *  Karena terbuka untuk umum, semua input divalidasi ketat dan identitas
+ *  pendaftar dicek dengan pasangan Nomor Pendaftaran + Tanggal Lahir.
+ *  Percobaan cek status dibatasi agar tidak bisa ditebak otomatis.
+ * ============================================================================
+ */
+
+/** API publik: informasi untuk halaman depan. */
+function getInfoPublik() {
+  const set = pengaturan_();
+  const p = periodeAktif_();
+  const pendaftar = readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (x) { return x.Periode === p.Kode; });
+  return {
+    sekolah: { NamaSekolah: set.NamaSekolah, Jenjang: set.Jenjang, NPSN: set.NPSN, Alamat: set.Alamat, Kota: set.Kota,
+               Telepon: set.Telepon, Email: set.Email },
+    periode: { Kode: p.Kode, Nama: p.Nama, Mulai: p.Mulai, Selesai: p.Selesai, Pengumuman: p.Pengumuman, buka: pendaftaranBuka_(p) },
+    jalur: jalurPeriode_(p.Kode).filter(function (j) { return j.Aktif === 'Ya'; }).map(function (j) {
+      return { Nama: j.Nama, Kuota: Number(j.Kuota), Keterangan: j.Keterangan, PakaiNilai: j.PakaiNilai,
+               Pendaftar: pendaftar.filter(function (x) { return x.Jalur === j.Nama; }).length };
+    }),
+    berkas: CONFIG.BERKAS,
+    agama: CONFIG.AGAMA,
+    hariIni: todayString_()
+  };
+}
+
+/**
+ * Validasi data pendaftar (dipakai pendaftaran publik, perbaikan, dan edit panitia).
+ * @param {Object} data isian form
+ * @param {string} periode kode periode
+ * @param {string} idLama ID pendaftar yang sedang diedit (untuk cek duplikat)
+ * @return {Object} data bersih
+ */
+function validasiPendaftar_(data, periode, idLama) {
+  const jalur = jalurPeriode_(periode).filter(function (j) { return j.Nama === data.Jalur && j.Aktif === 'Ya'; })[0];
+  if (!jalur) throw new Error('Pilih jalur pendaftaran yang tersedia.');
+
+  const nisn = String(data.NISN || '').trim();
+  const nik = String(data.NIK || '').trim();
+  if (!/^\d{10}$/.test(nisn)) throw new Error('NISN harus 10 digit angka.');
+  if (!/^\d{16}$/.test(nik)) throw new Error('NIK harus 16 digit angka.');
+
+  const lahir = validTanggal_(data.TanggalLahir, 'Tanggal lahir');
+  const umur = Number(todayString_().slice(0, 4)) - Number(lahir.slice(0, 4));
+  if (umur < 5 || umur > 21) throw new Error('Tanggal lahir tidak wajar untuk calon murid.');
+
+  const hp = String(data.NoHP || '').replace(/[\s-]/g, '');
+  if (!/^(\+62|62|0)8\d{7,12}$/.test(hp)) throw new Error('Nomor HP/WhatsApp tidak valid (contoh 081234567890).');
+  const email = cleanText_(data.Email, 80);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Format email tidak valid.');
+
+  let nilai = '';
+  if (data.Nilai !== '' && data.Nilai !== null && data.Nilai !== undefined) {
+    nilai = Math.round(Number(data.Nilai) * 100) / 100;
+    if (!isFinite(nilai) || nilai < 0 || nilai > 100) throw new Error('Nilai rata-rata harus 0-100.');
+  }
+  if (jalur.PakaiNilai === 'Ya' && nilai === '') throw new Error('Jalur ' + jalur.Nama + ' wajib mengisi nilai rata-rata.');
+
+  // Satu NISN / NIK hanya boleh mendaftar sekali per periode.
+  const dup = readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (p) {
+    return p.Periode === periode && p.ID !== idLama && (String(p.NISN) === nisn || String(p.NIK) === nik);
+  })[0];
+  if (dup) throw new Error('NISN atau NIK ini sudah terdaftar dengan nomor ' + dup.NoDaftar + '.');
+
+  return {
+    Jalur: jalur.Nama, NISN: nisn, NIK: nik,
+    Nama: wajib_(data.Nama, 'Nama lengkap', 80).toUpperCase(),
+    JK: pilihan_(data.JK, ['L', 'P'], 'Jenis kelamin'),
+    TempatLahir: wajib_(data.TempatLahir, 'Tempat lahir', 40),
+    TanggalLahir: lahir,
+    Agama: pilihan_(data.Agama, CONFIG.AGAMA, 'Agama'),
+    AsalSekolah: wajib_(data.AsalSekolah, 'Asal sekolah', 80),
+    Alamat: wajib_(data.Alamat, 'Alamat', 200),
+    NamaAyah: cleanText_(data.NamaAyah, 80),
+    NamaIbu: wajib_(data.NamaIbu, 'Nama ibu kandung', 80),
+    NoHP: hp, Email: email, Nilai: nilai,
+    Prestasi: cleanText_(data.Prestasi, 300)
+  };
+}
+
+/** Folder Drive berkas satu pendaftar: SPMB Online / 2027-2028 / SPMB-2027-0001 NAMA */
+function folderPendaftar_(periode, noDaftar, nama) {
+  const fPeriode = subfolder_(getFolderUtama_(), periode.replace('/', '-'));
+  return subfolder_(fPeriode, namaFileAman_(noDaftar + ' ' + nama));
+}
+
+/**
+ * Simpan berkas yang diunggah. File lama dengan jenis yang sama dibuang.
+ * @param {Object} berkasLama {kk:{id,url,nama}, ...}
+ * @param {Object} files {kk:{namaFile,mimeType,base64}, ...}
+ * @return {Object} berkas terbaru
+ */
+function simpanBerkas_(berkasLama, files, folder) {
+  const hasil = Object.assign({}, berkasLama || {});
+  CONFIG.BERKAS.forEach(function (b) {
+    const f = files && files[b.key];
+    if (!f || !f.base64) return;
+    const s = simpanFile_(f, folder, b.label, CONFIG.MIME_BERKAS, CONFIG.MAX_BERKAS_BYTES);
+    if (hasil[b.key]) buangFile_(hasil[b.key].id);
+    hasil[b.key] = { id: s.fileId, url: s.url, nama: f.namaFile };
+  });
+  return hasil;
+}
+
+function cekBerkasWajib_(berkas) {
+  const kurang = CONFIG.BERKAS.filter(function (b) { return b.wajib && !berkas[b.key]; }).map(function (b) { return b.label; });
+  if (kurang.length) throw new Error('Berkas wajib belum diunggah: ' + kurang.join(', ') + '.');
+}
+
+/**
+ * API publik: pendaftaran baru.
+ * @return {Object} status publik (berisi Nomor Pendaftaran)
+ */
+function daftar(data, files) {
+  return withLock_(function () {
+    const periode = periodeAktif_();
+    if (!pendaftaranBuka_(periode)) throw new Error('Pendaftaran sedang ditutup.');
+    const bersih = validasiPendaftar_(data || {}, periode.Kode, '');
+    if (data.Setuju !== true) throw new Error('Centang pernyataan kebenaran data terlebih dahulu.');
+
+    const set = pengaturan_();
+    const urut = 1 + readAll_(CONFIG.SHEETS.PENDAFTAR)
+      .filter(function (p) { return p.Periode === periode.Kode; })
+      .reduce(function (m, p) { return Math.max(m, Number(p.Urut) || 0); }, 0);
+    const noDaftar = (set.PrefixNomor || 'SPMB') + '-' + periode.Kode.slice(0, 4) + '-' + ('000' + urut).slice(-4);
+
+    const berkas = simpanBerkas_({}, files, folderPendaftar_(periode.Kode, noDaftar, bersih.Nama));
+    cekBerkasWajib_(berkas);
+
+    const p = Object.assign({
+      ID: generateId_('PD'), Periode: periode.Kode, NoDaftar: noDaftar, Urut: urut,
+      Berkas: JSON.stringify(berkas), Status: 'Menunggu', Catatan: '', Verifikator: '', TglVerifikasi: '',
+      DaftarUlang: '', TglDaftarUlang: '', Kelas: '', DibuatPada: nowString_(), DiubahPada: nowString_()
+    }, bersih);
+    appendObject_(CONFIG.SHEETS.PENDAFTAR, p);
+    catatLog_('publik', 'Pendaftaran baru', noDaftar + ' ' + p.Nama + ' (' + p.Jalur + ')');
+    return statusPublik_(p);
+  });
+}
+
+/** Cari pendaftar dengan nomor + tanggal lahir (dengan pembatas percobaan). */
+function cariPendaftarPublik_(noDaftar, tglLahir) {
+  const no = String(noDaftar || '').trim().toUpperCase();
+  cekBatas_('cek_' + no, CONFIG.BATAS_CEK);
+  const p = readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (x) {
+    return String(x.NoDaftar).toUpperCase() === no && x.TanggalLahir === String(tglLahir || '');
+  })[0];
+  if (!p) throw new Error('Nomor pendaftaran atau tanggal lahir tidak cocok.');
+  return p;
+}
+
+/** API publik: cek status pendaftaran. */
+function cekStatus(noDaftar, tglLahir) {
+  return statusPublik_(cariPendaftarPublik_(noDaftar, tglLahir));
+}
+
+/**
+ * Data yang BOLEH dilihat pendaftar. Hasil seleksi (Diterima/Ditolak)
+ * baru ditampilkan setelah tanggal pengumuman. Status Revisi langsung
+ * tampil karena pendaftar perlu memperbaiki data.
+ */
+function statusPublik_(p) {
+  const periode = findById_(CONFIG.SHEETS.PERIODE, p.Periode) || {};
+  const sudahUmum = todayString_() >= periode.Pengumuman;
+  const final = p.Status === 'Diterima' || p.Status === 'Ditolak';
+  const status = final && !sudahUmum ? 'Menunggu Pengumuman' : p.Status;
+  let berkas = {};
+  try { berkas = JSON.parse(p.Berkas || '{}'); } catch (e) { /* abaikan */ }
+  const hasil = {
+    NoDaftar: p.NoDaftar, Nama: p.Nama, Jalur: p.Jalur, AsalSekolah: p.AsalSekolah, TanggalLahir: p.TanggalLahir,
+    JK: p.JK, Status: status, Periode: periode.Nama || p.Periode, Pengumuman: periode.Pengumuman,
+    Catatan: status === 'Revisi' || (status === 'Ditolak' && sudahUmum) ? p.Catatan : '',
+    DaftarUlang: status === 'Diterima' ? (p.DaftarUlang || 'Belum') : '',
+    Kelas: status === 'Diterima' ? p.Kelas : '',
+    InfoDaftarUlang: status === 'Diterima' ? periode.InfoDaftarUlang : '',
+    DibuatPada: p.DibuatPada,
+    Berkas: CONFIG.BERKAS.map(function (b) { return { key: b.key, label: b.label, wajib: b.wajib, ada: !!berkas[b.key] }; })
+  };
+  // Saat revisi, kirim data lengkap agar form perbaikan bisa terisi otomatis.
+  if (status === 'Revisi') {
+    hasil.Data = {};
+    ['Jalur', 'NISN', 'NIK', 'Nama', 'JK', 'TempatLahir', 'TanggalLahir', 'Agama', 'AsalSekolah', 'Alamat',
+     'NamaAyah', 'NamaIbu', 'NoHP', 'Email', 'Nilai', 'Prestasi'].forEach(function (k) { hasil.Data[k] = p[k]; });
+  }
+  return hasil;
+}
+
+/**
+ * API publik: perbaikan data oleh pendaftar saat status Revisi.
+ * Setelah diperbaiki, status kembali Menunggu untuk diverifikasi ulang.
+ */
+function perbaikiPendaftaran(noDaftar, tglLahir, data, files) {
+  return withLock_(function () {
+    const p = cariPendaftarPublik_(noDaftar, tglLahir);
+    if (p.Status !== 'Revisi') throw new Error('Data hanya bisa diperbaiki saat status Revisi.');
+    const bersih = validasiPendaftar_(data || {}, p.Periode, p.ID);
+    let berkas = {};
+    try { berkas = JSON.parse(p.Berkas || '{}'); } catch (e) { /* abaikan */ }
+    berkas = simpanBerkas_(berkas, files, folderPendaftar_(p.Periode, p.NoDaftar, p.Nama));
+    cekBerkasWajib_(berkas);
+    const baru = Object.assign({}, p, bersih, {
+      Berkas: JSON.stringify(berkas), Status: 'Menunggu', DiubahPada: nowString_()
+    });
+    upsert_(CONFIG.SHEETS.PENDAFTAR, baru);
+    catatLog_('publik', 'Perbaikan oleh pendaftar', p.NoDaftar);
+    return statusPublik_(baru);
+  });
+}
+
+/** API publik: unduh bukti pendaftaran (PDF). */
+function unduhBukti(noDaftar, tglLahir) {
+  return buatPdfBukti_(cariPendaftarPublik_(noDaftar, tglLahir));
+}
+
+/**
+ * ============================================================================
+ *  Periode.gs  (ARSIP TAHUNAN, JALUR & KUOTA, PENGATURAN SEKOLAH)
+ *  ----------------------------------------------------------------------------
+ *  Setiap tahun ajaran = satu periode SPMB. Pendaftar, jalur, dan kelas
+ *  menyimpan kode periode, sehingga data tahun lalu tetap utuh sebagai arsip.
+ *  Hanya SATU periode yang "Aktif" (dipakai halaman pendaftaran publik).
+ * ============================================================================
+ */
+
+/** @return {Object} Pengaturan sekolah sebagai objek {Kunci: Nilai}. */
+function pengaturan_() {
+  const o = {};
+  readAll_(CONFIG.SHEETS.PENGATURAN).forEach(function (r) { o[r.Kunci] = r.Nilai; });
+  return o;
+}
+
+/** @return {Object[]} Periode urut terbaru di atas. */
+function daftarPeriode_() {
+  return readAll_(CONFIG.SHEETS.PERIODE).sort(function (a, b) { return String(b.Kode).localeCompare(String(a.Kode)); });
+}
+
+/** @return {Object} Periode yang sedang aktif. */
+function periodeAktif_() {
+  const list = daftarPeriode_();
+  const p = list.filter(function (x) { return x.Aktif === 'Ya'; })[0] || list[0];
+  if (!p) throw new Error('Belum ada periode SPMB. Jalankan Setup Aplikasi.');
+  return p;
+}
+
+/** Pendaftaran dibuka bila tombol Buka = Ya DAN hari ini di antara Mulai..Selesai. */
+function pendaftaranBuka_(p) {
+  const h = todayString_();
+  return p.Buka === 'Ya' && h >= p.Mulai && h <= p.Selesai;
+}
+
+function jalurPeriode_(kode) {
+  return readAll_(CONFIG.SHEETS.JALUR).filter(function (j) { return j.Periode === kode; });
+}
+
+/**
+ * API admin: simpan pengaturan sekolah.
+ * @param {Object} data {NamaSekolah, Jenjang, NPSN, Alamat, Kota, Telepon, Email, KepalaSekolah, PrefixNomor}
+ */
+function simpanPengaturan(token, data) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const prefix = wajib_(data.PrefixNomor, 'Prefix nomor', 10).toUpperCase();
+    if (!/^[A-Z0-9]+$/.test(prefix)) throw new Error('Prefix nomor hanya huruf dan angka.');
+    const nilai = {
+      NamaSekolah: wajib_(data.NamaSekolah, 'Nama sekolah', 80), Jenjang: cleanText_(data.Jenjang, 10),
+      NPSN: cleanText_(data.NPSN, 12), Alamat: wajib_(data.Alamat, 'Alamat', 160), Kota: wajib_(data.Kota, 'Kota', 40),
+      Telepon: cleanText_(data.Telepon, 30), Email: cleanText_(data.Email, 80),
+      KepalaSekolah: wajib_(data.KepalaSekolah, 'Kepala sekolah', 80), PrefixNomor: prefix
+    };
+    Object.keys(nilai).forEach(function (k) { upsert_(CONFIG.SHEETS.PENGATURAN, { Kunci: k, Nilai: nilai[k] }); });
+    catatLog_(s.username, 'Ubah pengaturan', 'Data sekolah');
+    return pengaturan_();
+  });
+}
+
+/**
+ * API admin: tambah / ubah periode. Periode BARU otomatis menyalin jalur
+ * dan kelas dari periode aktif agar admin tidak mengetik ulang.
+ */
+function simpanPeriode(token, data) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const kode = String(data.Kode || '').trim();
+    const m = kode.match(/^(\d{4})\/(\d{4})$/);
+    if (!m || Number(m[2]) !== Number(m[1]) + 1) throw new Error('Kode periode harus seperti 2027/2028.');
+    const lama = findById_(CONFIG.SHEETS.PERIODE, kode);
+    if (data.baru && lama) throw new Error('Periode ' + kode + ' sudah ada.');
+    const mulai = validTanggal_(data.Mulai, 'Tanggal mulai');
+    const selesai = validTanggal_(data.Selesai, 'Tanggal selesai');
+    const umum = validTanggal_(data.Pengumuman, 'Tanggal pengumuman');
+    if (selesai < mulai) throw new Error('Tanggal selesai tidak boleh sebelum tanggal mulai.');
+    if (umum < mulai) throw new Error('Tanggal pengumuman tidak boleh sebelum pendaftaran dimulai.');
+
+    const sumber = !lama ? periodeAktif_() : null;
+    upsert_(CONFIG.SHEETS.PERIODE, {
+      Kode: kode, Nama: wajib_(data.Nama, 'Nama periode', 80), Mulai: mulai, Selesai: selesai, Pengumuman: umum,
+      InfoDaftarUlang: cleanText_(data.InfoDaftarUlang, 500), Buka: data.Buka === 'Tidak' ? 'Tidak' : 'Ya',
+      Aktif: lama ? lama.Aktif : 'Tidak', DibuatPada: lama ? lama.DibuatPada : nowString_()
+    });
+    if (sumber) {
+      jalurPeriode_(sumber.Kode).forEach(function (j) {
+        appendObject_(CONFIG.SHEETS.JALUR, Object.assign({}, j, { ID: generateId_('JLR'), Periode: kode }));
+      });
+      readAll_(CONFIG.SHEETS.KELAS).filter(function (k) { return k.Periode === sumber.Kode; }).forEach(function (k) {
+        appendObject_(CONFIG.SHEETS.KELAS, Object.assign({}, k, { ID: generateId_('KLS'), Periode: kode, WaliKelas: '' }));
+      });
+    }
+    catatLog_(s.username, lama ? 'Ubah periode' : 'Tambah periode', kode);
+    return daftarPeriode_();
+  });
+}
+
+/** API admin: jadikan satu periode aktif (dipakai halaman publik). */
+function aktifkanPeriode(token, kode) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    if (!findById_(CONFIG.SHEETS.PERIODE, kode)) throw new Error('Periode tidak ditemukan.');
+    daftarPeriode_().forEach(function (p) {
+      const aktif = p.Kode === kode ? 'Ya' : 'Tidak';
+      if (p.Aktif !== aktif) { p.Aktif = aktif; upsert_(CONFIG.SHEETS.PERIODE, p); }
+    });
+    catatLog_(s.username, 'Aktifkan periode', kode);
+    return daftarPeriode_();
+  });
+}
+
+/** API admin: tambah / ubah jalur & kuota. */
+function simpanJalur(token, data) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    if (!findById_(CONFIG.SHEETS.PERIODE, data.Periode)) throw new Error('Periode tidak ditemukan.');
+    const lama = data.ID ? findById_(CONFIG.SHEETS.JALUR, data.ID) : null;
+    const nama = wajib_(data.Nama, 'Nama jalur', 40);
+    const kuota = Number(data.Kuota);
+    if (!Number.isInteger(kuota) || kuota < 0 || kuota > 5000) throw new Error('Kuota harus bilangan bulat 0-5000.');
+    const dup = jalurPeriode_(data.Periode).some(function (j) { return j.ID !== data.ID && j.Nama.toLowerCase() === nama.toLowerCase(); });
+    if (dup) throw new Error('Jalur "' + nama + '" sudah ada di periode ini.');
+    if (lama && lama.Nama !== nama && jumlahPendaftarJalur_(data.Periode, lama.Nama) > 0) {
+      throw new Error('Nama jalur yang sudah memiliki pendaftar tidak bisa diganti.');
+    }
+    upsert_(CONFIG.SHEETS.JALUR, {
+      ID: lama ? lama.ID : generateId_('JLR'), Periode: data.Periode, Nama: nama, Kuota: kuota,
+      Keterangan: cleanText_(data.Keterangan, 300), PakaiNilai: data.PakaiNilai === 'Ya' ? 'Ya' : 'Tidak',
+      Aktif: data.Aktif === 'Tidak' ? 'Tidak' : 'Ya'
+    });
+    catatLog_(s.username, lama ? 'Ubah jalur' : 'Tambah jalur', nama + ' kuota ' + kuota);
+    return jalurPeriode_(data.Periode);
+  });
+}
+
+/** API admin: hapus jalur (ditolak bila sudah ada pendaftar). */
+function hapusJalur(token, id) {
+  const s = sesi_(token, true);
+  return withLock_(function () {
+    const j = findById_(CONFIG.SHEETS.JALUR, id);
+    if (!j) throw new Error('Jalur tidak ditemukan.');
+    if (jumlahPendaftarJalur_(j.Periode, j.Nama) > 0) throw new Error('Jalur sudah memiliki pendaftar. Nonaktifkan saja.');
+    deleteById_(CONFIG.SHEETS.JALUR, id);
+    catatLog_(s.username, 'Hapus jalur', j.Nama);
+    return jalurPeriode_(j.Periode);
+  });
+}
+
+function jumlahPendaftarJalur_(periode, jalur) {
+  return readAll_(CONFIG.SHEETS.PENDAFTAR).filter(function (p) { return p.Periode === periode && p.Jalur === jalur; }).length;
+}
+
+/**
+ * ============================================================================
+ *  Setup.gs
+ *  ----------------------------------------------------------------------------
+ *  Menyiapkan spreadsheet pertama kali: sheet, pengaturan sekolah, periode
+ *  SPMB, jalur & kuota contoh, kelas, akun admin, folder Drive.
+ *  Aman dijalankan ulang (data lama tidak ditimpa).
+ * ============================================================================
+ */
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu(CONFIG.APP_NAME)
+    .addItem('1. Setup Aplikasi', 'setupAplikasi')
+    .addItem('2. Tampilkan Link Aplikasi', 'tampilkanLinkAplikasi')
+    .addItem('3. Reset Password Admin', 'resetPasswordAdmin')
+    .addToUi();
+}
+
+/**
+ * Kode tahun ajaran SPMB berikutnya. SPMB dilakukan untuk tahun ajaran
+ * yang dimulai Juli: bulan Januari-Juni 2027 -> "2027/2028",
+ * Juli-Desember 2026 -> "2027/2028".
+ */
+function kodePeriodeBerikut_(tgl) {
+  const p = tgl.split('-').map(Number);
+  const awal = p[1] >= 7 ? p[0] + 1 : p[0];
+  return awal + '/' + (awal + 1);
+}
+
+function setupAplikasi() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('Jalankan dari script yang terikat ke spreadsheet (Ekstensi > Apps Script).');
+  PropertiesService.getScriptProperties().setProperty(CONFIG.PROP.SPREADSHEET_ID, ss.getId());
+
+  Object.keys(CONFIG.HEADERS).forEach(function (n) { siapkanSheet_(ss, n, CONFIG.HEADERS[n]); });
+
+  // 1) Pengaturan sekolah
+  const ada = readAll_(CONFIG.SHEETS.PENGATURAN).map(function (r) { return r.Kunci; });
+  Object.keys(CONFIG.PENGATURAN_DEFAULT).forEach(function (k) {
+    if (ada.indexOf(k) < 0) appendObject_(CONFIG.SHEETS.PENGATURAN, { Kunci: k, Nilai: CONFIG.PENGATURAN_DEFAULT[k] });
+  });
+
+  // 2) Periode SPMB berikutnya + jalur + kelas
+  if (readAll_(CONFIG.SHEETS.PERIODE).length === 0) {
+    const hari = todayString_();
+    const kode = kodePeriodeBerikut_(hari);
+    const th = kode.split('/')[0];
+    appendObject_(CONFIG.SHEETS.PERIODE, {
+      Kode: kode, Nama: 'SPMB Tahun Ajaran ' + kode, Mulai: hari, Selesai: th + '-06-15', Pengumuman: th + '-06-25',
+      InfoDaftarUlang: 'Daftar ulang dilakukan di sekolah dengan membawa berkas asli dan bukti pendaftaran.',
+      Buka: 'Ya', Aktif: 'Ya', DibuatPada: nowString_()
+    });
+    CONFIG.JALUR_DEFAULT.forEach(function (j) {
+      appendObject_(CONFIG.SHEETS.JALUR, { ID: generateId_('JLR'), Periode: kode, Nama: j.Nama, Kuota: j.Kuota,
+        Keterangan: j.Keterangan, PakaiNilai: j.PakaiNilai, Aktif: 'Ya' });
+    });
+    for (let i = 0; i < CONFIG.JUMLAH_KELAS_DEFAULT; i++) {
+      appendObject_(CONFIG.SHEETS.KELAS, { ID: generateId_('KLS'), Periode: kode,
+        Nama: CONFIG.NAMA_KELAS_DEFAULT + '-' + String.fromCharCode(65 + i), Kapasitas: CONFIG.KAPASITAS_KELAS_DEFAULT, WaliKelas: '' });
+    }
+  }
+
+  // 3) Akun admin pertama
+  if (readAll_(CONFIG.SHEETS.PENGGUNA).length === 0) {
+    const pass = mintaPasswordAdmin_();
+    buatPengguna_('admin', 'Administrator', 'admin', pass);
+  }
+
+  ['Sheet1', 'Lembar1', 'Lembar 1'].forEach(function (n) {
+    const s = ss.getSheetByName(n);
+    if (s && s.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s);
+  });
+  getFolderUtama_();
+
+  const pesan = 'Setup selesai. Login panitia dengan username "admin". Lanjutkan: Terapkan > Deployment baru > Aplikasi web.';
+  try { SpreadsheetApp.getUi().alert(CONFIG.APP_NAME, pesan, SpreadsheetApp.getUi().ButtonSet.OK); }
+  catch (e) { Logger.log(pesan); }
+}
+
+/**
+ * Minta password admin lewat dialog spreadsheet. Jika dijalankan dari editor
+ * (tanpa dialog), dibuat password acak dan dicetak di Log eksekusi.
+ */
+function mintaPasswordAdmin_() {
+  try {
+    const ui = SpreadsheetApp.getUi();
+    for (let i = 0; i < 3; i++) {
+      const r = ui.prompt('Buat password admin', 'Minimal 8 karakter, berisi huruf dan angka:', ui.ButtonSet.OK);
+      try { return validPassword_(r.getResponseText()); }
+      catch (e) { ui.alert(e.message); }
+    }
+  } catch (e) { /* tidak ada UI */ }
+  const acak = 'Spmb' + Utilities.getUuid().replace(/-/g, '').slice(0, 8) + '7';
+  Logger.log('Password admin sementara: ' + acak + ' (segera ganti setelah login)');
+  return acak;
+}
+
+/** Menu darurat bila admin lupa password. Hanya pemilik spreadsheet yang bisa menjalankannya. */
+function resetPasswordAdmin() {
+  const u = findById_(CONFIG.SHEETS.PENGGUNA, 'admin');
+  const pass = mintaPasswordAdmin_();
+  if (u) {
+    u.Salt = Utilities.getUuid();
+    u.Hash = hashPassword_(pass, u.Salt);
+    u.Aktif = 'Ya';
+    upsert_(CONFIG.SHEETS.PENGGUNA, u);
+  } else {
+    buatPengguna_('admin', 'Administrator', 'admin', pass);
+  }
+  catatLog_('pemilik', 'Reset password admin', '');
+  try { SpreadsheetApp.getUi().alert('Password admin sudah diperbarui.'); } catch (e) { /* editor */ }
+}
+
+function siapkanSheet_(ss, nama, headers) {
+  let sh = ss.getSheetByName(nama);
+  if (!sh) sh = ss.insertSheet(nama);
+  sh.getRange(1, 1, 1, headers.length).setValues([headers])
+    .setFontWeight('bold').setBackground('#1d4ed8').setFontColor('#ffffff');
+  sh.setFrozenRows(1);
+  headers.forEach(function (h, i) {
+    sh.getRange(2, i + 1, sh.getMaxRows() - 1, 1).setNumberFormat(CONFIG.FORMAT_ANGKA[h] || '@');
+  });
+}
+
+function tampilkanLinkAplikasi() {
+  const url = ScriptApp.getService().getUrl();
+  const ui = SpreadsheetApp.getUi();
+  if (!url) { ui.alert('Aplikasi belum di-deploy. Terapkan > Deployment baru > Aplikasi web.'); return; }
+  ui.showModalDialog(HtmlService.createHtmlOutput(
+    '<p style="font-family:sans-serif">Link pendaftaran & panel panitia:</p><p><a target="_blank" href="' + url + '">' + url + '</a></p>'
+  ).setWidth(460).setHeight(130), CONFIG.APP_NAME);
+}
+
+/**
+ * ============================================================================
+ *  Utils.gs
+ *  ----------------------------------------------------------------------------
+ *  Helper umum: akses sheet, baca/tulis baris, lock, ID, validasi, Drive.
+ *
+ *  KONVENSI: fungsi berakhiran "_" bersifat privat dan TIDAK bisa dipanggil
+ *  dari browser lewat google.script.run. Hanya fungsi tanpa "_" yang menjadi API.
+ * ============================================================================
+ */
+
+/* ---------------------------------------------------------------------------
+ * 1. SPREADSHEET & SHEET
+ * ------------------------------------------------------------------------- */
+
+/** @return {GoogleAppsScript.Spreadsheet.Spreadsheet} Spreadsheet database. */
+function getSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(CONFIG.PROP.SPREADSHEET_ID);
+  if (id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('Spreadsheet belum terhubung. Jalankan menu ' + CONFIG.APP_NAME + ' > Setup Aplikasi.');
+  props.setProperty(CONFIG.PROP.SPREADSHEET_ID, ss.getId());
+  return ss;
+}
+
+/** @param {string} nama @return {GoogleAppsScript.Spreadsheet.Sheet} */
+function getSheet_(nama) {
+  const sh = getSpreadsheet_().getSheetByName(nama);
+  if (!sh) throw new Error('Sheet "' + nama + '" tidak ditemukan. Jalankan Setup Aplikasi terlebih dahulu.');
+  return sh;
+}
+
+/* ---------------------------------------------------------------------------
+ * 2. BACA & TULIS
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Membaca seluruh baris sheet menjadi array of object.
+ * Satu kali getValues() per sheet (jauh lebih cepat daripada per sel).
+ * @param {string} nama
+ * @return {Object[]}
+ */
+function readAll_(nama) {
+  const sh = getSheet_(nama);
+  const headers = CONFIG.HEADERS[nama];
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return [];
+  return sh.getRange(2, 1, lastRow - 1, headers.length).getValues()
+    .filter(function (r) { return r[0] !== '' && r[0] !== null; })
+    .map(function (r) { return rowToObject_(headers, r); });
+}
+
+/** Ubah satu baris array menjadi object { NamaKolom: nilai }. */
+function rowToObject_(headers, row) {
+  const o = {};
+  headers.forEach(function (h, i) { o[h] = normalizeCell_(row[i]); });
+  return o;
+}
+
+/** Date dari sheet tidak bisa dikirim ke browser, jadi diubah menjadi teks. */
+function normalizeCell_(v) {
+  if (v instanceof Date) {
+    const jam = v.getHours() + v.getMinutes() + v.getSeconds() > 0;
+    return Utilities.formatDate(v, CONFIG.TIMEZONE, jam ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd');
+  }
+  return v;
+}
+
+/**
+ * Menulis object ke satu baris. Format kolom diatur DULU baru nilai ditulis,
+ * supaya teks "2026-07-14" tidak diubah Google Sheets menjadi tanggal.
+ */
+function writeRow_(sh, rowIndex, nama, obj) {
+  const headers = CONFIG.HEADERS[nama];
+  const range = sh.getRange(rowIndex, 1, 1, headers.length);
+  range.setNumberFormats([headers.map(function (h) {
+    return CONFIG.FORMAT_ANGKA[h] || '@';
+  })]);
+  range.setValues([headers.map(function (h) {
+    return obj[h] === undefined || obj[h] === null ? '' : obj[h];
+  })]);
+}
+
+/** Tambah object sebagai baris baru di bawah. */
+function appendObject_(nama, obj) {
+  const sh = getSheet_(nama);
+  writeRow_(sh, sh.getLastRow() + 1, nama, obj);
+}
+
+/** @return {number} Nomor baris berdasarkan ID (kolom A), atau -1. */
+function findRowById_(nama, id) {
+  const sh = getSheet_(nama);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return -1;
+  const ids = sh.getRange(2, 1, n, 1).getValues();
+  for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
+  return -1;
+}
+
+/** @return {Object|null} */
+function findById_(nama, id) {
+  const row = findRowById_(nama, id);
+  if (row < 0) return null;
+  const headers = CONFIG.HEADERS[nama];
+  return rowToObject_(headers, getSheet_(nama).getRange(row, 1, 1, headers.length).getValues()[0]);
+}
+
+/** Simpan object: timpa baris jika ID sudah ada, jika belum tambah baris baru. */
+function upsert_(nama, obj) {
+  const kunci = CONFIG.HEADERS[nama][0];
+  const row = findRowById_(nama, obj[kunci]);
+  if (row > 0) writeRow_(getSheet_(nama), row, nama, obj);
+  else appendObject_(nama, obj);
+  return obj;
+}
+
+/** @return {boolean} */
+function deleteById_(nama, id) {
+  const row = findRowById_(nama, id);
+  if (row < 0) return false;
+  getSheet_(nama).deleteRow(row);
+  return true;
+}
+
+/* ---------------------------------------------------------------------------
+ * 3. LOCK, ID, WAKTU
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Menjalankan fn secara eksklusif. Wajib dipakai untuk operasi tulis,
+ * terutama penomoran pendaftaran, agar dua pendaftar tidak mendapat nomor sama.
+ */
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('Server sedang sibuk. Coba lagi sebentar.');
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/** ID unik pendek, contoh "PD-1a2b3c4d". */
+function generateId_(prefix) {
+  return prefix + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+}
+
+/** @return {string} "yyyy-MM-dd HH:mm:ss" */
+function nowString_() {
+  return Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+}
+
+/** @return {string} "yyyy-MM-dd" hari ini. */
+function todayString_() {
+  return Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
+}
+
+/* ---------------------------------------------------------------------------
+ * 4. VALIDASI
+ * ------------------------------------------------------------------------- */
+
+/** Bersihkan teks: trim, potong panjang, buang awalan rumus (= + - @). */
+function cleanText_(teks, maxLen) {
+  let s = String(teks === undefined || teks === null ? '' : teks).trim();
+  s = s.replace(/^[=+\-@]+/, '');
+  return s.slice(0, maxLen || 200);
+}
+
+/** Teks wajib diisi. */
+function wajib_(teks, label, maxLen) {
+  const s = cleanText_(teks, maxLen);
+  if (!s) throw new Error(label + ' wajib diisi.');
+  return s;
+}
+
+/** Tanggal "yyyy-MM-dd" yang benar-benar ada di kalender. */
+function validTanggal_(s, label) {
+  s = String(s || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error((label || 'Tanggal') + ' tidak valid.');
+  const p = s.split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  if (d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2]) {
+    throw new Error((label || 'Tanggal') + ' tidak ada di kalender.');
+  }
+  return s;
+}
+
+/** Nilai harus salah satu dari daftar. */
+function pilihan_(nilai, daftar, label) {
+  if (daftar.indexOf(nilai) < 0) throw new Error(label + ' tidak valid.');
+  return nilai;
+}
+
+/* ---------------------------------------------------------------------------
+ * 5. GOOGLE DRIVE
+ * ------------------------------------------------------------------------- */
+
+/** Folder utama aplikasi di Drive. Dibuat ulang otomatis bila hilang. */
+function getFolderUtama_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(CONFIG.PROP.FOLDER_UTAMA_ID);
+  if (id) {
+    try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* buat baru */ }
+  }
+  const f = DriveApp.createFolder(CONFIG.FOLDER_UTAMA);
+  props.setProperty(CONFIG.PROP.FOLDER_UTAMA_ID, f.getId());
+  return f;
+}
+
+/** Ambil subfolder berdasarkan nama, buat jika belum ada. */
+function subfolder_(induk, nama) {
+  const it = induk.getFoldersByName(nama);
+  return it.hasNext() ? it.next() : induk.createFolder(nama);
+}
+
+/**
+ * Simpan file Base64 dari browser ke folder Drive.
+ * @param {{namaFile:string, mimeType:string, base64:string}} file
+ * @param {GoogleAppsScript.Drive.Folder} folder
+ * @param {string} namaBaru Nama file tanpa ekstensi.
+ * @param {string[]} mimeOk Daftar MIME yang diizinkan.
+ * @param {number} maxBytes Batas ukuran.
+ * @return {{fileId:string, url:string}}
+ */
+function simpanFile_(file, folder, namaBaru, mimeOk, maxBytes) {
+  const mime = String(file.mimeType || '');
+  if (mimeOk.indexOf(mime) < 0) throw new Error('Jenis file tidak didukung (' + (mime || 'tidak dikenal') + ').');
+  if (Math.ceil(String(file.base64).length * 3 / 4) > maxBytes) {
+    throw new Error('Ukuran file maksimal ' + Math.round(maxBytes / 1024) + ' KB.');
+  }
+  const ext = (String(file.namaFile || '').match(/\.([a-zA-Z0-9]{2,5})$/) || [])[1] || mime.split('/')[1];
+  const blob = Utilities.newBlob(Utilities.base64Decode(file.base64), mime, namaBaru + '.' + ext.toLowerCase());
+  const f = folder.createFile(blob);
+  return { fileId: f.getId(), url: f.getUrl() };
+}
+
+/** Pindahkan file ke sampah Drive, abaikan bila sudah tidak ada. */
+function buangFile_(fileId) {
+  if (!fileId) return;
+  try { DriveApp.getFileById(fileId).setTrashed(true); }
+  catch (e) { Logger.log('Gagal membuang file ' + fileId + ': ' + e.message); }
+}
+
+/** Nama file aman untuk Drive (tanpa / dan karakter aneh). */
+function namaFileAman_(s) {
+  return String(s).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/* ---------------------------------------------------------------------------
+ * 6. TAMBAHAN SPMB: HTML, TANGGAL, AUDIT LOG, PEMBATAS PERCOBAAN
+ * ------------------------------------------------------------------------- */
+
+/** Escape HTML untuk dokumen PDF (anti XSS / tag liar). */
+function esc_(s) {
+  return String(s === undefined || s === null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** "2027-06-25" -> "25 Juni 2027" */
+function tanggalIndo_(s) {
+  const p = String(s || '').split('-');
+  if (p.length !== 3) return String(s || '');
+  return Number(p[2]) + ' ' + CONFIG.NAMA_BULAN[Number(p[1]) - 1] + ' ' + p[0];
+}
+
+/**
+ * Catat aktivitas penting ke sheet Log (siapa, kapan, apa).
+ * Berguna untuk transparansi dan menjawab pertanyaan "siapa yang menerima murid ini?".
+ */
+function catatLog_(username, aksi, detail) {
+  try {
+    appendObject_(CONFIG.SHEETS.LOG, { Waktu: nowString_(), Username: username || 'publik', Aksi: aksi, Detail: cleanText_(detail, 300) });
+  } catch (e) { Logger.log('Gagal mencatat log: ' + e.message); }
+}
+
+/**
+ * Pembatas percobaan (rate limit) memakai CacheService.
+ * Mencegah tebak-tebakan password atau tanggal lahir secara otomatis.
+ * @param {string} kunci contoh "login_admin"
+ * @param {number} batas jumlah maksimal dalam jendela waktu
+ */
+function cekBatas_(kunci, batas) {
+  const cache = CacheService.getScriptCache();
+  const n = Number(cache.get('batas_' + kunci) || 0);
+  if (n >= batas) throw new Error('Terlalu banyak percobaan. Tunggu 10 menit lalu coba lagi.');
+  cache.put('batas_' + kunci, String(n + 1), CONFIG.JENDELA_BATAS_DETIK);
+}
+/** Hapus hitungan percobaan (misal setelah login berhasil). */
+function resetBatas_(kunci) {
+  CacheService.getScriptCache().remove('batas_' + kunci);
+}
+
+/** Tambah n hari ke tanggal "yyyy-MM-dd". */
+function tambahHari_(s, n) {
+  const p = s.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+  return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+}
+
+    /** Khusus demo: password akun contoh yang mudah diingat. */
+    function _seedAkun() {
+      const u = findById_(CONFIG.SHEETS.PENGGUNA, 'admin');
+      u.Salt = 'demo-admin'; u.Hash = hashPassword_('admin12345', u.Salt); u.Nama = 'Admin Sekolah';
+      upsert_(CONFIG.SHEETS.PENGGUNA, u);
+      buatPengguna_('panitia', 'Rina Marlina', 'panitia', 'panitia12345');
+    }
+    return {
+      getInfoPublik, daftar, cekStatus, perbaikiPendaftaran, unduhBukti, login, logout, getDataAdmin,
+      verifikasi, ubahPendaftar, daftarUlang, hapusPendaftar, unduhBuktiPanitia, simpanKelas, hapusKelas,
+      aturKelas, bagiKelasOtomatis, simpanPengaturan, simpanPeriode, aktifkanPeriode, simpanJalur, hapusJalur,
+      simpanPengguna, hapusPengguna, gantiPassword, eksporExcel, setupAplikasi, _seedAkun
+    };
+  })(SVC.SpreadsheetApp, SVC.PropertiesService, SVC.LockService, SVC.CacheService, SVC.Logger, SVC.DriveApp, SVC.Utilities,
+     SVC.UrlFetchApp, SVC.ScriptApp, SVC.MimeType, SVC.HtmlService);
+
+  const TULIS = ['daftar', 'perbaikiPendaftaran', 'login', 'verifikasi', 'ubahPendaftar', 'daftarUlang', 'hapusPendaftar',
+                 'simpanKelas', 'hapusKelas', 'aturKelas', 'bagiKelasOtomatis', 'simpanPengaturan', 'simpanPeriode',
+                 'aktifkanPeriode', 'simpanJalur', 'hapusJalur', 'simpanPengguna', 'hapusPengguna', 'gantiPassword', 'eksporExcel'];
+
+  /* ---------- 6. Data contoh (dibuat lewat API asli) ---------- */
+  const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEJgG5V4b0FQAAAABJRU5ErkJggg==';
+  function tgl(offset) { // tanggal relatif hari ini (zona Jakarta)
+    const d = new Date(Date.now() + offset * 86400000);
+    return SVC.Utilities.formatDate(d, 'Asia/Jakarta', 'yyyy-MM-dd');
+  }
+  function seed() {
+    DATA = { sheets: {}, props: {}, folders: { ROOT: { name: 'My Drive', parent: '' } }, files: {}, demo: {} };
+    cacheStore = {}; simpanCache();
+    SERVER.setupAplikasi();
+    SERVER._seedAkun();
+    const token = SERVER.login('admin', 'admin12345').token;
+    const set = { NamaSekolah: 'SMP Negeri 1 Harapan Bangsa', Jenjang: 'SMP', NPSN: '20212345', Alamat: 'Jl. Pendidikan No. 12, Cibeunying',
+      Kota: 'Bandung', Telepon: '(022) 1234567', Email: 'spmb@smpn1-harapan.sch.id', KepalaSekolah: 'Drs. Ahmad Fauzi, M.Pd.', PrefixNomor: 'SPMB' };
+    SERVER.simpanPengaturan(token, set);
+    const info = SERVER.getInfoPublik().periode;
+    SERVER.simpanPeriode(token, { Kode: info.Kode, Nama: 'SPMB Tahun Ajaran ' + info.Kode, Mulai: tgl(-24), Selesai: tgl(14), Pengumuman: tgl(21),
+      Buka: 'Ya', InfoDaftarUlang: 'Daftar ulang di ruang TU pukul 08.00-14.00 dengan membawa berkas asli, bukti pendaftaran, dan pas foto 3x4 dua lembar.' });
+
+    // Nama fiktif
+    let s = 7;
+    const rnd = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+    const pilih = a => a[Math.floor(rnd() * a.length)];
+    const depanL = ['Rizky', 'Fajar', 'Dimas', 'Raka', 'Bayu', 'Arya', 'Galih', 'Ilham', 'Rafi', 'Yoga', 'Daffa', 'Fikri', 'Akbar', 'Hilman', 'Rendi'];
+    const depanP = ['Nabila', 'Alya', 'Salsa', 'Putri', 'Zahra', 'Aulia', 'Nadia', 'Keisha', 'Rahma', 'Citra', 'Dinda', 'Syifa', 'Naura', 'Tiara', 'Wulan'];
+    const belakang = ['Pratama', 'Saputra', 'Nugraha', 'Permana', 'Ramadhan', 'Hidayat', 'Kurniawan', 'Maulana', 'Lestari', 'Rahayu', 'Anggraeni', 'Fitriani', 'Setiawan', 'Gunawan'];
+    const sd = ['SD Negeri 1 Cibeunying', 'SD Negeri 3 Sukaluyu', 'SD Negeri 2 Cihaurgeulis', 'SD Islam Al Hikmah', 'SD Negeri 5 Sadang Serang',
+                'MI Al Ikhlas', 'SD Kristen Kalam Kudus', 'SD Negeri 4 Cigadung'];
+    const jalurUrut = [].concat(Array(42).fill('Domisili'), Array(17).fill('Afirmasi'), Array(22).fill('Prestasi'), Array(4).fill('Mutasi'));
+    const nos = [];
+    jalurUrut.forEach((jalur, i) => {
+      const L = rnd() < 0.5;
+      const nama = pilih(L ? depanL : depanP) + ' ' + pilih(belakang);
+      const nilai = jalur === 'Prestasi' ? (82 + rnd() * 16).toFixed(2) : (rnd() < 0.7 ? (72 + rnd() * 22).toFixed(2) : '');
+      const lahir = '2014-' + String(1 + Math.floor(rnd() * 12)).padStart(2, '0') + '-' + String(1 + Math.floor(rnd() * 28)).padStart(2, '0');
+      const r = SERVER.daftar({
+        Jalur: jalur, NISN: '01' + String(40000000 + i * 7919).slice(0, 8), NIK: '3273' + String(100000000000 + i * 104729).slice(0, 12),
+        Nama: nama, JK: L ? 'L' : 'P', TempatLahir: pilih(['Bandung', 'Cimahi', 'Sumedang', 'Garut']), TanggalLahir: lahir,
+        Agama: rnd() < 0.9 ? 'Islam' : pilih(['Kristen', 'Katolik', 'Buddha']), AsalSekolah: pilih(sd),
+        Alamat: 'Jl. ' + pilih(['Cikutra', 'Pahlawan', 'Sukaluyu', 'Cigadung Raya', 'Surapati']) + ' No. ' + (1 + Math.floor(rnd() * 120)) + ', Bandung',
+        NamaAyah: pilih(depanL) + ' ' + pilih(belakang), NamaIbu: pilih(depanP) + ' ' + pilih(belakang), NoHP: '0812' + String(10000000 + i * 31337).slice(0, 8),
+        Email: '', Nilai: nilai, Prestasi: jalur === 'Prestasi' ? pilih(['Juara 1 Olimpiade Matematika tingkat kota', 'Juara 2 lomba pidato bahasa Sunda', 'Juara 1 pencak silat pelajar', 'Ketua OSIS SD']) : '',
+        Setuju: true
+      }, { kk: { namaFile: 'kk.png', mimeType: 'image/png', base64: PNG1 }, akta: { namaFile: 'akta.png', mimeType: 'image/png', base64: PNG1 },
+           foto: { namaFile: 'foto.png', mimeType: 'image/png', base64: PNG1 } });
+      nos.push({ no: r.NoDaftar, tgl: lahir, jalur });
+    });
+
+    // Sebar tanggal daftar ke 24 hari terakhir agar grafik harian hidup.
+    const H = CONFIG_H('Pendaftar');
+    const rows = DATA.sheets.Pendaftar;
+    for (let i = 1; i < rows.length; i++) {
+      const hari = -24 + Math.floor((i - 1) / rows.length * 24 + rnd() * 2);
+      rows[i][H.indexOf('DibuatPada')] = tgl(Math.min(hari, 0)) + ' ' + String(7 + Math.floor(rnd() * 13)).padStart(2, '0') + ':' + String(Math.floor(rnd() * 60)).padStart(2, '0') + ':00';
+    }
+
+    // Verifikasi oleh panitia lewat API asli.
+    const data = SERVER.getDataAdmin(token, null).pendaftar.slice().reverse(); // urut terlama dulu
+    const idNo = {}; data.forEach(p => { idNo[p.NoDaftar] = p.ID; });
+    const kuota = {};
+    nos.forEach((x, i) => {
+      const id = idNo[x.no];
+      if (i % 11 === 3) { SERVER.verifikasi(token, id, 'Revisi', pilih(['Foto Kartu Keluarga buram, mohon unggah ulang yang jelas.', 'Akta kelahiran belum terbaca, unggah ulang dalam format PDF.', 'NIK pada formulir tidak sama dengan Kartu Keluarga.'])); return; }
+      if (i % 13 === 7) { SERVER.verifikasi(token, id, 'Ditolak', 'Usia dan domisili tidak memenuhi ketentuan jalur yang dipilih.'); return; }
+      if (i > 70) return; // sisanya masih menunggu verifikasi
+      kuota[x.jalur] = (kuota[x.jalur] || 0) + 1;
+      try {
+        SERVER.verifikasi(token, id, 'Diterima', '');
+        if (rnd() < 0.72) SERVER.daftarUlang(token, id, true);
+      } catch (e) { /* kuota penuh: biarkan menunggu */ }
+    });
+    SERVER.bagiKelasOtomatis(token, info.Kode, true);
+    const revisi = nos.find((x, i) => i % 11 === 3);
+    DATA.demo = { cek: revisi };
+    SERVER.logout(token);
+  }
+  /** Ambil daftar kolom sheet dari baris header. */
+  function CONFIG_H(nama) { return DATA.sheets[nama][0]; }
+
+  /* ---------- 7. Penyimpanan ---------- */
+  let simpanStore = async () => {};
+  let mode = 'memori';
+  const dengan = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
+  const BATAS_FILE = 150 * 1024;
+
+  /** Siapkan data untuk disimpan. Berkas besar hanya hidup selama sesi. */
+  function kemas() {
+    const files = {};
+    Object.keys(DATA.files).forEach(k => {
+      const f = DATA.files[k];
+      if (f.trashed || (f.html || f.b64).length > BATAS_FILE) return;
+      files[k] = f;
+    });
+    return JSON.stringify({ sheets: DATA.sheets, props: DATA.props, folders: DATA.folders, files, demo: DATA.demo });
+  }
+  function bongkar(json) { return JSON.parse(json); }
+
+  async function initStore() {
+    let isi = null;
+    try {
+      if (window.claude && typeof claude.use === 'function') {
+        const [user, db] = await dengan(Promise.all([claude.use('user'), claude.use('db')]), 8000) || [];
+        if (user && db) {
+          const id = await user.id();
+          const ref = db.doc('data/users/' + id + '/spmb');
+          const snap = await dengan(ref.get(), 10000);
+          if (snap && (snap.exists || !(snap.metadata && snap.metadata.fromCache))) {
+            if (snap.exists) isi = snap.data().json;
+            mode = 'akun';
+            simpanStore = () => ref.set({ json: kemas(), diubah: new Date().toISOString() });
+          }
+        }
+      }
+    } catch (e) { console.warn('db tidak tersedia', e); }
+    if (mode !== 'akun') {
+      try {
+        isi = localStorage.getItem(KUNCI_LS);
+        localStorage.setItem(KUNCI_LS + '-cek', '1');
+        mode = 'browser';
+        simpanStore = async () => localStorage.setItem(KUNCI_LS, kemas());
+      } catch (e) { mode = 'memori'; }
+    }
+    try { DATA = isi ? bongkar(isi) : null; } catch (e) { DATA = null; }
+    if (!DATA || !DATA.sheets || !DATA.sheets.Pendaftar) seed();
+    tampilkanContoh(); // data contoh baru dibuat di memori, disimpan saat ada perubahan
+    const el = document.getElementById('demo-mode');
+    if (el) el.textContent = { akun: 'perubahan tersimpan di akun Claude kamu', browser: 'perubahan tersimpan di browser ini',
+                               memori: 'perubahan hilang saat halaman ditutup' }[mode];
+  }
+  const siap = initStore();
+
+  /* ---------- 8. Pengganti google.script.run ---------- */
+  const muatSkrip = (() => {
+    const cache = {};
+    return src => cache[src] || (cache[src] = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = res;
+      s.onerror = () => { delete cache[src]; rej(new Error('Gagal memuat pustaka. Periksa koneksi internet.')); };
+      document.head.appendChild(s);
+    }));
+  })();
+
+  function runner() {
+    const r = {};
+    let px;
+    r.withSuccessHandler = f => { r.ok = f; return px; };
+    r.withFailureHandler = f => { r.gagal = f; return px; };
+    px = new Proxy(r, {
+      get(t, nama) {
+        if (nama in t) return t[nama];
+        return (...args) => {
+          (async () => {
+            await siap;
+            if (!SERVER[nama]) throw new Error('Fungsi ' + String(nama) + ' tidak ada.');
+            if (nama === 'eksporExcel') await muatSkrip(CDN.xlsx);
+            // Argumen & hasil diserialisasi JSON, sama seperti google.script.run asli.
+            const hasil = JSON.parse(JSON.stringify(SERVER[nama](...JSON.parse(JSON.stringify(args))) ?? null));
+            if (TULIS.includes(nama)) { try { await simpanStore(); } catch (e) { console.warn('Gagal menyimpan', e); } }
+            return hasil;
+          })().then(h => t.ok && t.ok(h), e => t.gagal && t.gagal(e instanceof Error ? e : new Error(String(e))));
+        };
+      }
+    });
+    return px;
+  }
+  window.google = { script: { get run() { return runner(); } } };
+
+  /* ---------- 9. Unduhan (PDF asli dibuat dari HTML dokumen) ---------- */
+  async function htmlKePdf(html, nama) {
+    await muatSkrip(CDN.h2p);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const isi = '<div style="width:170mm;background:#fff;color:#000">' + doc.body.innerHTML + '</div>';
+    return window.html2pdf().set({
+      margin: [18, 20, 18, 20], filename: nama, image: { type: 'jpeg', quality: 0.95 },
+      html2canvas: { scale: 2, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      pagebreak: { mode: ['css', 'legacy'] }
+    }).from(isi).outputPdf('blob');
+  }
+
+  window.unduhKustom = async f => {
+    const dl = await dengan(window.claude && claude.use ? claude.use('downloads') : Promise.resolve(null), 8000);
+    const data = /\.pdf$/i.test(f.namaFile)
+      ? await htmlKePdf(dec.decode(b64Decode(f.base64)), f.namaFile)
+      : new Blob([b64Decode(f.base64)]);
+    if (!dl) {
+      // Di luar Claude (misal GitHub Pages): unduh biasa lewat tautan.
+      const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data]));
+      const a = Object.assign(document.createElement('a'), { href: url, download: f.namaFile });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      if (window.toast) window.toast('File siap: ' + f.namaFile, 'ok');
+      return;
+    }
+    try {
+      await dl.save({ filename: f.namaFile, data });
+      if (window.toast) window.toast('File siap: ' + f.namaFile, 'ok');
+    } catch (e) {
+      if (e && e.code === 'declined') throw new Error('Unduhan dibatalkan.');
+      if (e && e.code === 'host_unavailable') throw new Error('Aplikasi ini tidak bisa menyimpan file. Buka di browser atau komputer.');
+      throw new Error((e && e.message) || 'Unduhan gagal.');
+    }
+  };
+
+  /* ---------- 10. Penampil berkas "Drive" ---------- */
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href^="#berkas-"]');
+    if (!a) return;
+    e.preventDefault();
+    const id = a.getAttribute('href').slice(8);
+    const f = DATA && DATA.files[id];
+    const d = document.getElementById('modal-berkas');
+    const isi = d.querySelector('.isi-berkas');
+    isi.textContent = '';
+    d.querySelector('h2').textContent = f ? f.name : 'Berkas';
+    const tombol = d.querySelector('[data-unduh]');
+    tombol.hidden = !f;
+    if (!f) {
+      isi.textContent = 'Berkas ini hanya tersimpan selama halaman terbuka (mode demo tidak menyimpan berkas besar). Di versi asli, semua berkas tersimpan permanen di Google Drive.';
+    } else if (f.html) {
+      const kertas = document.createElement('div');
+      kertas.className = 'kertas';
+      kertas.innerHTML = new DOMParser().parseFromString(f.html, 'text/html').body.innerHTML; // HTML buatan renderer (sudah di-escape)
+      isi.appendChild(kertas);
+      requestAnimationFrame(() => window.pasKertas && window.pasKertas());
+    } else if (/^image\//.test(f.mime)) {
+      const img = document.createElement('img');
+      img.src = 'data:' + f.mime + ';base64,' + f.b64; img.alt = f.name; img.style.maxWidth = '100%';
+      isi.appendChild(img);
+    } else {
+      isi.textContent = 'Berkas PDF hasil unggahan: ' + f.name + '. Pratinjau tidak tersedia di mode demo, tetapi bisa diunduh.';
+    }
+    tombol.onclick = () => window.jalankan(() => window.unduhKustom({
+      namaFile: f.name, base64: f.html ? b64Encode(enc.encode(f.html)) : f.b64, mimeType: f.mime }), tombol);
+    d.showModal();
+    if (window.pasKertas) window.pasKertas();
+  }, true);
+
+  /** Tampilkan petunjuk akun & contoh cek status di halaman. */
+  function tampilkanContoh() {
+    const isi = () => {
+      const c = DATA && DATA.demo && DATA.demo.cek;
+      const a = document.getElementById('contoh-cek');
+      if (a && c) a.textContent = 'Contoh data demo (status Revisi): ' + c.no + ', tanggal lahir ' + c.tgl.split('-').reverse().join('/') + '.';
+      const b = document.getElementById('contoh-login');
+      if (b) b.textContent = 'Akun demo: admin / admin12345 (admin) atau panitia / panitia12345 (panitia).';
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', isi); else isi();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btn-reset-demo').addEventListener('click', async () => {
+      if (!await window.konfirmasi('Kembalikan semua data ke data contoh awal? Perubahanmu akan hilang.')) return;
+      await siap;
+      seed();
+      tampilkanContoh();
+      try { await simpanStore(); } catch (e) { /* abaikan */ }
+      try { sessionStorage.removeItem('spmb-token'); } catch (e) { /* abaikan */ }
+      location.reload();
+    });
+  });
+})();
+
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script>
+/* ============================================================================
+   JsApp.html  (LOGIKA BROWSER SPMB Online)
+   ----------------------------------------------------------------------------
+   Dua sisi dalam satu halaman:
+     PUBLIK : getInfoPublik -> beranda, daftar, cek status, perbaikan, bukti
+     PANEL  : login -> token -> getDataAdmin (SATU panggilan per periode)
+              lalu semua menu, filter, grafik dihitung di browser.
+   Token login disimpan di sessionStorage (hilang saat tab ditutup).
+
+   Daftar isi:
+     1. State & util          5. Panel: dashboard
+     2. Server & unduhan      6. Panel: pendaftar & verifikasi
+     3. Publik                7. Panel: daftar ulang & kelas
+     4. Login & muat panel    8. Panel: pengaturan & log
+                              9. Grafik, event, mulai
+   ========================================================================== */
+'use strict';
+
+/* ==========================================================================
+ * 1. STATE & UTIL
+ * ======================================================================== */
+const State = {
+  info: null,                       // data publik
+  pubMode: 'baru', cekKunci: null,  // mode formulir publik & kredensial cek status
+  hasilCek: null, buktiTerakhir: null,
+  token: null, user: null,          // sesi panel
+  periodeList: [], periode: null, pengaturan: {}, jalur: [], kelas: [], pendaftar: [], pengguna: [], log: [],
+  berkas: [], agama: [], hariIni: null,
+  halaman: 'dashboard', filterStatus: '', filterUlang: 'Belum', atur: 'sekolah', charts: {}, batasList: 120
+};
+const KUNCI_TEMA = 'spmb-tema', KUNCI_TOKEN = 'spmb-token';
+const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const STATUS = ['Menunggu', 'Revisi', 'Diterima', 'Ditolak'];
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+/** Escape HTML untuk SEMUA teks dari data (anti XSS). */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function tglIndo(s) {
+  const p = String(s || '').slice(0, 10).split('-');
+  return p.length === 3 && NAMA_BULAN[Number(p[1]) - 1] ? `${Number(p[2])} ${NAMA_BULAN[Number(p[1]) - 1]} ${p[0]}` : esc(s || '-');
+}
+const badge = (t, k) => t ? `<span class="badge b-${esc(k || t)}">${esc(t)}</span>` : '';
+const linkBerkas = (url, label) =>
+  url && (/^https:\/\//.test(url) || /^#berkas-/.test(url)) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : '';
+const parseBerkas = p => { try { return JSON.parse(p.Berkas || '{}'); } catch (e) { return {}; } };
+const isAdmin = () => State.user && State.user.peran === 'admin';
+const simpanLokal = (k, v) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) { /* abaikan */ } };
+const bacaLokal = k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } };
+
+function toast(pesan, type = 'info') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = pesan;
+  $('#toast-wrap').appendChild(el);
+  setTimeout(() => el.remove(), type === 'error' ? 6000 : 3200);
+}
+let jumlahLoading = 0;
+function setLoading(on) { jumlahLoading += on ? 1 : -1; $('#loading').hidden = jumlahLoading <= 0; }
+const pesanError = e => (e && e.message ? e.message : String(e)).replace(/^Error:\s*/, '').replace(/^SESI_HABIS:\s*/, '');
+
+function konfirmasi(pesan) {
+  return new Promise(res => {
+    const d = $('#modal-konfirmasi');
+    $('#teks-konfirmasi').textContent = pesan;
+    d.returnValue = '';
+    d.onclose = () => res(d.returnValue === 'ya');
+    d.showModal();
+  });
+}
+function bacaFile(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res({ namaFile: file.name, mimeType: file.type, base64: String(r.result).split(',')[1] });
+    r.onerror = () => rej(new Error('Gagal membaca file ' + file.name));
+    r.readAsDataURL(file);
+  });
+}
+/** Potongan HTML input. Semua nilai di-escape. */
+const fld = (label, name, val = '', type = 'text', attr = '') =>
+  `<label>${label} <input name="${name}" type="${type}" value="${esc(val)}" ${attr}></label>`;
+const sel = (label, name, opsi, val = '', attr = '') =>
+  `<label>${label} <select name="${name}" ${attr}>${opsi.map(o => {
+    const [v, t] = Array.isArray(o) ? o : [o, o];
+    return `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(t)}</option>`;
+  }).join('')}</select></label>`;
+
+/* ==========================================================================
+ * 2. SERVER & UNDUHAN
+ * ======================================================================== */
+function api(fn, ...args) {
+  return new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
+}
+/** Jalankan aksi server. Jika sesi habis, otomatis keluar ke halaman publik. */
+async function jalankan(aksi, tombol) {
+  setLoading(true);
+  if (tombol) tombol.disabled = true;
+  try { return await aksi(); }
+  catch (e) {
+    if (/SESI_HABIS/.test(e && e.message)) { keluarLokal(); }
+    toast(pesanError(e), 'error');
+    console.error(e);
+  } finally { setLoading(false); if (tombol) tombol.disabled = false; }
+}
+/** Unduh {namaFile, mimeType, base64}. window.unduhKustom dipakai versi demo. */
+async function unduhFile(f) {
+  if (window.unduhKustom) return window.unduhKustom(f);
+  const bin = atob(f.base64), b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([b], { type: f.mimeType }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: f.namaFile });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('File siap: ' + f.namaFile, 'ok');
+}
+
+/* ==========================================================================
+ * 3. PUBLIK
+ * ======================================================================== */
+async function muatInfo() {
+  await jalankan(async () => {
+    State.info = await api('getInfoPublik');
+    renderPublik();
+  });
+}
+
+function renderPublik() {
+  const { sekolah: s, periode: p, jalur, berkas } = State.info;
+  $('#pub-sekolah').textContent = s.NamaSekolah;
+  $('#pub-periode').textContent = p.Nama;
+  $('#pub-judul').textContent = 'Penerimaan Murid Baru ' + p.Kode;
+  $('#pub-alamat').textContent = `${s.NamaSekolah} · ${s.Alamat}, ${s.Kota}${s.Telepon ? ' · ' + s.Telepon : ''}`;
+  const st = $('#pub-status');
+  st.textContent = p.buka ? 'Pendaftaran dibuka' : 'Pendaftaran ditutup';
+  st.classList.toggle('tutup', !p.buka);
+  $('#btn-daftar-hero').disabled = !p.buka;
+  $('#jd-mulai').textContent = tglIndo(p.Mulai);
+  $('#jd-selesai').textContent = tglIndo(p.Selesai);
+  $('#jd-umum').textContent = tglIndo(p.Pengumuman);
+  $('#pub-jalur').innerHTML = jalur.map(j => {
+    const persen = j.Kuota ? Math.min(100, j.Pendaftar / j.Kuota * 100) : 0;
+    return `<div class="jalur-card"><h3>Jalur ${esc(j.Nama)}</h3>
+      <small class="hint">${esc(j.Keterangan)}</small>
+      <div class="bar"><i class="${j.Pendaftar >= j.Kuota ? 'penuh' : ''}" style="width:${persen}%"></i></div>
+      <small><b>${j.Pendaftar}</b> pendaftar · kuota <b>${j.Kuota}</b></small></div>`;
+  }).join('') || '<div class="empty">Belum ada jalur dibuka.</div>';
+  $('#pub-berkas').innerHTML = berkas.map(b => `<div class="berkas-row"><span>${esc(b.label)} ${b.wajib ? '<span class="wajib">*wajib</span>' : '<span class="hint">(jika ada)</span>'}</span></div>`).join('');
+}
+
+function bukaPub(nama) {
+  $('#view-admin').classList.remove('aktif');
+  $('#view-publik').classList.add('aktif');
+  document.body.classList.remove('mode-admin');
+  $$('#view-publik .page').forEach(p => p.classList.toggle('active', p.id === 'pub-' + nama));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/**
+ * Formulir pendaftar yang sama untuk publik, perbaikan, dan edit panitia.
+ * @param {Object} d data awal
+ * @param {{jalur:Object[], berkas:Object[], agama:string[], ada:Object, wajibBerkas:boolean}} o
+ */
+function formPendaftarHtml(d, o) {
+  d = d || {};
+  const radioJalur = o.jalur.map(j => `
+    <label><input type="radio" name="Jalur" value="${esc(j.Nama)}" ${d.Jalur === j.Nama ? 'checked' : ''}>
+      <span><b>${esc(j.Nama)}</b>${j.PakaiNilai === 'Ya' ? ' <small class="hint">(wajib nilai)</small>' : ''}<br><small class="hint">${esc(j.Keterangan || '')}</small></span></label>`).join('');
+  const berkas = o.berkas.map(b => {
+    const ada = o.ada && o.ada[b.key];
+    const wajib = b.wajib && o.wajibBerkas && !ada;
+    return `<div class="berkas-row">
+      <span>${esc(b.label)} ${wajib ? '<span class="wajib">*wajib</span>' : ''} ${ada ? '<span class="badge b-Terbit">sudah diunggah</span>' : ''}</span>
+      <input type="file" name="berkas_${b.key}" accept="image/jpeg,image/png,image/webp,application/pdf" ${wajib ? 'data-wajib="1"' : ''}>
+      ${ada ? '<small class="hint">Pilih file hanya jika ingin mengganti.</small>' : ''}</div>`;
+  }).join('');
+  return `
+    <div class="form-bagian"><h3>1. Jalur Pendaftaran</h3><div class="pilih-jalur">${radioJalur}</div></div>
+    <div class="form-bagian"><h3>2. Data Calon Murid</h3>
+      ${fld('Nama Lengkap (sesuai akta)', 'Nama', d.Nama, 'text', 'maxlength="80" autocomplete="name"')}
+      <div class="form-2">
+        ${fld('NISN (10 digit)', 'NISN', d.NISN, 'text', 'inputmode="numeric" maxlength="10"')}
+        ${fld('NIK (16 digit)', 'NIK', d.NIK, 'text', 'inputmode="numeric" maxlength="16"')}
+        ${sel('Jenis Kelamin', 'JK', [['', 'Pilih'], ['L', 'Laki-laki'], ['P', 'Perempuan']], d.JK)}
+        ${sel('Agama', 'Agama', [['', 'Pilih'], ...o.agama], d.Agama)}
+        ${fld('Tempat Lahir', 'TempatLahir', d.TempatLahir, 'text', 'maxlength="40"')}
+        ${fld('Tanggal Lahir', 'TanggalLahir', d.TanggalLahir, 'date')}
+      </div>
+      ${fld('Asal Sekolah', 'AsalSekolah', d.AsalSekolah, 'text', 'maxlength="80"')}
+      <label>Alamat Lengkap <textarea name="Alamat" rows="2" maxlength="200">${esc(d.Alamat || '')}</textarea></label>
+    </div>
+    <div class="form-bagian"><h3>3. Orang Tua & Kontak</h3>
+      <div class="form-2">
+        ${fld('Nama Ayah', 'NamaAyah', d.NamaAyah, 'text', 'maxlength="80"')}
+        ${fld('Nama Ibu Kandung', 'NamaIbu', d.NamaIbu, 'text', 'maxlength="80"')}
+        ${fld('No. HP / WhatsApp', 'NoHP', d.NoHP, 'tel', 'placeholder="0812xxxx" maxlength="16"')}
+        ${fld('Email (opsional)', 'Email', d.Email, 'email', 'maxlength="80"')}
+      </div>
+    </div>
+    <div class="form-bagian"><h3>4. Nilai & Prestasi</h3>
+      ${fld('Nilai Rata-rata Rapor (0-100)', 'Nilai', d.Nilai, 'number', 'min="0" max="100" step="0.01"')}
+      <label>Prestasi (opsional) <textarea name="Prestasi" rows="2" maxlength="300" placeholder="Contoh: Juara 1 Olimpiade Matematika tingkat kota 2026">${esc(d.Prestasi || '')}</textarea></label>
+    </div>
+    <div class="form-bagian"><h3>5. Unggah Berkas</h3><p class="hint">JPG, PNG, WEBP, atau PDF, maksimal 2 MB per berkas.</p>${berkas}</div>`;
+}
+
+/** Ambil isi formulir + file (dibaca menjadi Base64). Validasi ringan di browser. */
+async function ambilFormPendaftar(form) {
+  const f = new FormData(form);
+  const data = {};
+  ['Jalur', 'Nama', 'NISN', 'NIK', 'JK', 'Agama', 'TempatLahir', 'TanggalLahir', 'AsalSekolah', 'Alamat',
+   'NamaAyah', 'NamaIbu', 'NoHP', 'Email', 'Nilai', 'Prestasi'].forEach(k => { data[k] = String(f.get(k) || '').trim(); });
+  if (!data.Jalur) throw new Error('Pilih jalur pendaftaran.');
+  if (!/^\d{10}$/.test(data.NISN)) throw new Error('NISN harus 10 digit angka.');
+  if (!/^\d{16}$/.test(data.NIK)) throw new Error('NIK harus 16 digit angka.');
+  for (const [k, l] of [['Nama', 'Nama lengkap'], ['JK', 'Jenis kelamin'], ['Agama', 'Agama'], ['TempatLahir', 'Tempat lahir'],
+    ['TanggalLahir', 'Tanggal lahir'], ['AsalSekolah', 'Asal sekolah'], ['Alamat', 'Alamat'], ['NamaIbu', 'Nama ibu'], ['NoHP', 'No. HP']]) {
+    if (!data[k]) throw new Error(l + ' wajib diisi.');
+  }
+  const files = {};
+  for (const inp of $$('input[type=file]', form)) {
+    const file = inp.files[0];
+    const key = inp.name.replace('berkas_', '');
+    if (!file) { if (inp.dataset.wajib) throw new Error('Unggah ' + inp.closest('.berkas-row').querySelector('span').textContent.replace(/\*wajib.*/, '').trim() + '.'); continue; }
+    if (file.size > 2 * 1024 * 1024) throw new Error(file.name + ' lebih dari 2 MB.');
+    files[key] = await bacaFile(file);
+  }
+  return { data, files };
+}
+
+/** Buka formulir publik: mode "baru" atau "perbaikan" (saat status Revisi). */
+function bukaFormPub(mode) {
+  const i = State.info;
+  State.pubMode = mode;
+  const perbaikan = mode === 'perbaikan';
+  if (!perbaikan && !i.periode.buka) return toast('Pendaftaran sedang ditutup.', 'error');
+  const h = State.hasilCek || {};
+  const ada = {};
+  if (perbaikan) (h.Berkas || []).forEach(b => { ada[b.key] = b.ada; });
+  $('#judul-form-pub').textContent = perbaikan ? 'Perbaikan Data ' + h.NoDaftar : 'Formulir Pendaftaran';
+  $('#sub-form-pub').textContent = perbaikan ? 'Perbaiki sesuai catatan panitia, lalu kirim ulang.' : i.periode.Nama;
+  $('#isi-form-pub').innerHTML = (perbaikan ? `<div class="catatan"><b>Catatan panitia:</b> ${esc(h.Catatan)}</div>` : '') +
+    formPendaftarHtml(perbaikan ? h.Data : {}, { jalur: i.jalur, berkas: i.berkas, agama: i.agama, ada, wajibBerkas: true });
+  $('#blok-setuju').hidden = perbaikan;
+  $('#btn-kirim-pub').textContent = perbaikan ? 'Kirim Perbaikan' : 'Kirim Pendaftaran';
+  bukaPub('daftar');
+}
+
+async function kirimFormPub(e) {
+  e.preventDefault();
+  const form = e.target;
+  let isi;
+  try { isi = await ambilFormPendaftar(form); } catch (err) { return toast(err.message, 'error'); }
+  if (State.pubMode === 'baru') {
+    if (!form.Setuju.checked) return toast('Centang pernyataan kebenaran data.', 'error');
+    isi.data.Setuju = true;
+    if (!await konfirmasi('Kirim pendaftaran? Pastikan data dan berkas sudah benar.')) return;
+    await jalankan(async () => {
+      const r = await api('daftar', isi.data, isi.files);
+      State.buktiTerakhir = { no: r.NoDaftar, tgl: isi.data.TanggalLahir };
+      $('#sukses-nomor').textContent = r.NoDaftar;
+      $('#sukses-detail').textContent = `${r.Nama} · Jalur ${r.Jalur} · Pengumuman ${tglIndo(r.Pengumuman).replace(/&[^;]+;/g, '')}`;
+      form.reset();
+      bukaPub('sukses');
+      muatInfo(); // perbarui jumlah pendaftar per jalur
+    }, $('#btn-kirim-pub'));
+  } else {
+    const k = State.cekKunci;
+    await jalankan(async () => {
+      State.hasilCek = await api('perbaikiPendaftaran', k.no, k.tgl, isi.data, isi.files);
+      toast('Perbaikan terkirim. Status kembali menunggu verifikasi.', 'ok');
+      renderHasilCek();
+      bukaPub('cek');
+    }, $('#btn-kirim-pub'));
+  }
+}
+
+async function cekStatus(e) {
+  e.preventDefault();
+  const f = e.target;
+  const no = f.NoDaftar.value.trim(), tgl = f.TanggalLahir.value;
+  if (!no || !tgl) return toast('Isi nomor pendaftaran dan tanggal lahir.', 'error');
+  await jalankan(async () => {
+    State.hasilCek = await api('cekStatus', no, tgl);
+    State.cekKunci = { no, tgl };
+    renderHasilCek();
+  }, f.querySelector('[type=submit]'));
+}
+
+function renderHasilCek() {
+  const h = State.hasilCek;
+  if (!h) { $('#hasil-cek').innerHTML = ''; return; }
+  const st = h.Status;
+  const lolosVerif = st === 'Diterima' || st === 'Ditolak' || st === 'Menunggu Pengumuman';
+  const langkah = [
+    ['Terdaftar', 'done', tglIndo(h.DibuatPada)],
+    ['Verifikasi berkas', st === 'Menunggu' ? 'now' : st === 'Revisi' ? 'now' : 'done', st === 'Revisi' ? 'Perlu perbaikan' : st === 'Menunggu' ? 'Sedang diperiksa panitia' : 'Selesai'],
+    ['Pengumuman', st === 'Diterima' || st === 'Ditolak' ? 'done' : lolosVerif ? 'now' : '', tglIndo(h.Pengumuman)],
+    ['Daftar ulang', h.DaftarUlang === 'Sudah' ? 'done' : st === 'Diterima' ? 'now' : '', h.DaftarUlang || '-'],
+    ['Pembagian kelas', h.Kelas ? 'done' : '', h.Kelas || '-']
+  ];
+  $('#hasil-cek').innerHTML = `
+    <div class="panel">
+      <div class="status-besar st-${esc(st.replace(/\s/g, '-'))}"><small>Status</small><b>${esc(st)}</b></div>
+      <div class="detail-grid">
+        <div><small>Nomor</small>${esc(h.NoDaftar)}</div><div><small>Nama</small>${esc(h.Nama)}</div>
+        <div><small>Jalur</small>${esc(h.Jalur)}</div><div><small>Asal sekolah</small>${esc(h.AsalSekolah)}</div>
+      </div>
+      ${h.Catatan ? `<div class="catatan"><b>Catatan panitia:</b> ${esc(h.Catatan)}</div>` : ''}
+      ${st === 'Menunggu Pengumuman' ? `<p class="hint">Hasil seleksi diumumkan pada ${tglIndo(h.Pengumuman)}.</p>` : ''}
+      ${h.InfoDaftarUlang ? `<div class="catatan" style="border-color:var(--ok)"><b>Daftar ulang:</b> ${esc(h.InfoDaftarUlang)}</div>` : ''}
+      <h2 style="margin-top:14px">Tahapan</h2>
+      <ul class="timeline">${langkah.map(l => `<li class="${l[1]}"><b>${l[0]}</b><br><small class="hint">${l[2]}</small></li>`).join('')}</ul>
+      <div class="row-gap">
+        ${st === 'Revisi' ? '<button class="btn btn-warn" id="btn-perbaiki">✏️ Perbaiki Data</button>' : ''}
+        <button class="btn btn-ghost" id="btn-bukti-cek">⬇ Bukti Pendaftaran</button>
+      </div>
+    </div>`;
+}
+
+/* ==========================================================================
+ * 4. LOGIN & MUAT PANEL
+ * ======================================================================== */
+async function kirimLogin(e) {
+  e.preventDefault();
+  const f = e.target;
+  await jalankan(async () => {
+    const r = await api('login', f.u.value.trim(), f.p.value);
+    State.token = r.token;
+    simpanLokal(KUNCI_TOKEN, r.token);
+    f.reset();
+    $('#modal-login').close();
+    toast('Selamat datang, ' + r.nama + '.', 'ok');
+    await muatAdmin(null);
+  }, f.querySelector('[type=submit]'));
+}
+
+async function muatAdmin(periode) {
+  const d = await api('getDataAdmin', State.token, periode);
+  Object.assign(State, {
+    user: d.user, pengaturan: d.pengaturan, periodeList: d.periodeList, periode: d.periode, jalur: d.jalur,
+    kelas: d.kelas, pendaftar: d.pendaftar, pengguna: d.pengguna || [], log: d.log || [],
+    berkas: d.berkas, agama: d.agama, hariIni: d.hariIni
+  });
+  $('#view-publik').classList.remove('aktif');
+  $('#view-admin').classList.add('aktif');
+  document.body.classList.add('mode-admin');
+  $('#adm-sekolah').textContent = State.pengaturan.NamaSekolah || 'Panel SPMB';
+  $('#adm-user').textContent = `${State.user.nama} · ${State.user.peran}`;
+  $$('[data-admin]').forEach(el => { el.hidden = !isAdmin(); });
+  $('#pilih-periode').innerHTML = State.periodeList.map(p =>
+    `<option value="${esc(p.Kode)}">${esc(p.Kode)}${p.Aktif === 'Ya' ? ' (aktif)' : ''}</option>`).join('');
+  $('#pilih-periode').value = State.periode;
+  const opsiJalur = '<option value="">Semua jalur</option>' + State.jalur.map(j => `<option>${esc(j.Nama)}</option>`).join('');
+  $('#pd-jalur').innerHTML = opsiJalur;
+  $('#du-jalur').innerHTML = opsiJalur;
+  if (!isAdmin() && ['pengaturan', 'log'].includes(State.halaman)) State.halaman = 'dashboard';
+  bukaHalaman(State.halaman);
+}
+
+async function keluar() {
+  const t = State.token;
+  keluarLokal();
+  if (t) { try { await api('logout', t); } catch (e) { /* abaikan */ } }
+  toast('Kamu sudah keluar.', 'ok');
+}
+function keluarLokal() {
+  State.token = null; State.user = null;
+  simpanLokal(KUNCI_TOKEN, null);
+  bukaPub('beranda');
+}
+
+function bukaHalaman(nama) {
+  State.halaman = nama;
+  $$('#view-admin .page').forEach(p => p.classList.toggle('active', p.id === 'page-' + nama));
+  $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.page === nama));
+  renderHalaman();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function renderHalaman() {
+  if (!State.user) return;
+  ({ dashboard: renderDashboard, pendaftar: renderPendaftar, ulang: renderUlang, kelas: renderKelas,
+     pengaturan: renderAtur, log: renderLog }[State.halaman] || renderDashboard)();
+}
+/** Ganti satu pendaftar di State setelah diubah server. */
+function gantiPendaftar(p) {
+  State.pendaftar = State.pendaftar.map(x => (x.ID === p.ID ? p : x));
+}
+
+/* ==========================================================================
+ * 5. DASHBOARD
+ * ======================================================================== */
+const hitung = (list, st) => list.filter(p => p.Status === st).length;
+function renderDashboard() {
+  const P = State.pendaftar;
+  const periode = State.periodeList.find(p => p.Kode === State.periode) || {};
+  $('#dash-sub').textContent = `${periode.Nama || ''} · daftar ${tglIndo(periode.Mulai).replace(/&[^;]+;/g, '')} s.d. ${tglIndo(periode.Selesai).replace(/&[^;]+;/g, '')}`;
+  const du = P.filter(p => p.DaftarUlang === 'Sudah').length;
+  const totalKuota = State.jalur.reduce((s, j) => s + Number(j.Kuota), 0);
+  $('#dash-cards').innerHTML = [
+    ['Total pendaftar', P.length, 'utama'], ['Menunggu', hitung(P, 'Menunggu'), ''], ['Revisi', hitung(P, 'Revisi'), 'text-warn'],
+    ['Diterima', `${hitung(P, 'Diterima')}<small style="display:inline;font-size:.8rem"> / ${totalKuota}</small>`, 'text-ok'],
+    ['Ditolak', hitung(P, 'Ditolak'), 'text-bad'], ['Daftar ulang', du, '']
+  ].map(([l, n, k]) => `<div class="card ${k}"><small>${l}</small><strong>${n}</strong></div>`).join('');
+
+  gambarGrafik('chart-jalur', {
+    type: 'bar',
+    data: {
+      labels: State.jalur.map(j => j.Nama),
+      datasets: [
+        { label: 'Kuota', data: State.jalur.map(j => Number(j.Kuota)), backgroundColor: cssVar('--border'), borderRadius: 4 },
+        { label: 'Pendaftar', data: State.jalur.map(j => P.filter(p => p.Jalur === j.Nama).length), backgroundColor: cssVar('--accent'), borderRadius: 4 },
+        { label: 'Diterima', data: State.jalur.map(j => P.filter(p => p.Jalur === j.Nama && p.Status === 'Diterima').length), backgroundColor: cssVar('--ok'), borderRadius: 4 }
+      ]
+    }
+  });
+
+  // Pendaftar per hari (30 hari terakhir yang ada pendaftarnya)
+  const perHari = {};
+  P.forEach(p => { const t = String(p.DibuatPada).slice(0, 10); perHari[t] = (perHari[t] || 0) + 1; });
+  const hari = Object.keys(perHari).sort().slice(-30);
+  gambarGrafik('chart-harian', {
+    type: 'bar',
+    data: { labels: hari.map(h => h.slice(8, 10) + '/' + h.slice(5, 7)),
+            datasets: [{ label: 'Pendaftar baru', data: hari.map(h => perHari[h]), backgroundColor: cssVar('--primary'), borderRadius: 4 }] }
+  });
+
+  $('#dash-kuota').innerHTML = State.jalur.map(j => {
+    const d = P.filter(p => p.Jalur === j.Nama && p.Status === 'Diterima').length;
+    const persen = Number(j.Kuota) ? Math.min(100, d / j.Kuota * 100) : 0;
+    return `<div style="margin-bottom:10px"><div class="panel-head" style="margin:0"><b>${esc(j.Nama)}</b><small>${d} / ${esc(j.Kuota)} diterima</small></div>
+      <div class="bar"><i class="${d >= j.Kuota ? 'penuh' : 'ok'}" style="width:${persen}%"></i></div></div>`;
+  }).join('') || '<div class="empty">Belum ada jalur.</div>';
+
+  const asal = {};
+  P.forEach(p => { asal[p.AsalSekolah] = (asal[p.AsalSekolah] || 0) + 1; });
+  $('#dash-asal').innerHTML = Object.entries(asal).sort((a, b) => b[1] - a[1]).slice(0, 6)
+    .map(([n, c]) => `<div class="murid"><span>${esc(n)}</span><b>${c}</b></div>`).join('') || '<div class="empty">Belum ada data.</div>';
+  const L = P.filter(p => p.JK === 'L').length, Pr = P.length - L;
+  $('#dash-jk').innerHTML = P.length ? `<div class="murid"><span>Laki-laki</span><b>${L} (${Math.round(L / P.length * 100)}%)</b></div>
+    <div class="murid"><span>Perempuan</span><b>${Pr} (${Math.round(Pr / P.length * 100)}%)</b></div>` : '';
+}
+
+/* ==========================================================================
+ * 6. PENDAFTAR & VERIFIKASI
+ * ======================================================================== */
+function renderPendaftar() {
+  const P = State.pendaftar;
+  $('#tab-status').innerHTML = [['', 'Semua', P.length], ...STATUS.map(s => [s, s, hitung(P, s)])]
+    .map(([v, l, n]) => `<button data-tab-status="${v}" class="${State.filterStatus === v ? 'on' : ''}">${l}<span>${n}</span></button>`).join('');
+  const jalur = $('#pd-jalur').value, cari = $('#pd-cari').value.trim().toLowerCase(), urut = $('#pd-urut').value;
+  const list = P.filter(p => (!State.filterStatus || p.Status === State.filterStatus) && (!jalur || p.Jalur === jalur) &&
+    (!cari || [p.NoDaftar, p.Nama, p.NISN, p.AsalSekolah].join(' ').toLowerCase().includes(cari)));
+  const fn = { baru: (a, b) => b.Urut - a.Urut, lama: (a, b) => a.Urut - b.Urut, nama: (a, b) => String(a.Nama).localeCompare(String(b.Nama)),
+               nilai: (a, b) => (Number(b.Nilai) || 0) - (Number(a.Nilai) || 0) }[urut];
+  list.sort(fn);
+  const tampil = list.slice(0, State.batasList);
+  $('#pd-list').innerHTML = list.length ? tampil.map(p => `
+    <div class="item" data-aksi="detail" data-id="${esc(p.ID)}" style="cursor:pointer">
+      <span class="no">${esc(String(p.Urut).padStart(3, '0'))}</span>
+      <div class="item-main"><b>${esc(p.Nama)}</b>
+        <small>${esc(p.NoDaftar)} · ${p.JK === 'L' ? 'L' : 'P'} · ${esc(p.AsalSekolah)}</small>
+        <small>Jalur ${esc(p.Jalur)}${p.Nilai !== '' ? ' · nilai ' + esc(p.Nilai) : ''}</small></div>
+      <div class="item-right">${badge(p.Status)}${p.DaftarUlang === 'Sudah' ? badge('Daftar ulang', 'Selesai') : ''}${p.Kelas ? badge(p.Kelas, 'Penting') : ''}</div>
+    </div>`).join('') + (list.length > tampil.length ? `<div class="empty"><button class="btn btn-ghost" id="btn-lagi">Tampilkan lagi (${list.length - tampil.length})</button></div>` : '')
+    : '<div class="empty">Tidak ada pendaftar yang cocok.</div>';
+}
+
+/** Modal detail + panel verifikasi. */
+function bukaDetail(id) {
+  const p = State.pendaftar.find(x => x.ID === id);
+  if (!p) return;
+  const berkas = parseBerkas(p);
+  const j = State.jalur.find(x => x.Nama === p.Jalur) || {};
+  const diterimaJalur = State.pendaftar.filter(x => x.Jalur === p.Jalur && x.Status === 'Diterima').length;
+  const data = [['No. Daftar', p.NoDaftar], ['Jalur', p.Jalur], ['NISN', p.NISN], ['NIK', p.NIK],
+    ['Jenis kelamin', p.JK === 'L' ? 'Laki-laki' : 'Perempuan'], ['Tempat, tgl lahir', p.TempatLahir + ', ' + p.TanggalLahir],
+    ['Agama', p.Agama], ['Asal sekolah', p.AsalSekolah], ['Nama ayah', p.NamaAyah || '-'], ['Nama ibu', p.NamaIbu],
+    ['No. HP', p.NoHP], ['Email', p.Email || '-'], ['Nilai rata-rata', p.Nilai === '' ? '-' : p.Nilai], ['Mendaftar', p.DibuatPada]];
+  $('#isi-detail').innerHTML = `
+    <div class="panel-head"><h2 style="margin:0">${esc(p.Nama)}</h2>${badge(p.Status)}</div>
+    <div class="detail-grid">${data.map(([l, v]) => `<div><small>${l}</small>${esc(v)}</div>`).join('')}
+      <div style="grid-column:1/-1"><small>Alamat</small>${esc(p.Alamat)}</div>
+      ${p.Prestasi ? `<div style="grid-column:1/-1"><small>Prestasi</small>${esc(p.Prestasi)}</div>` : ''}</div>
+    <h3 style="margin:14px 0 6px">Berkas</h3>
+    <div class="links">${State.berkas.map(b => berkas[b.key] ? linkBerkas(berkas[b.key].url, '📎 ' + esc(b.label)) : `<span class="hint">✕ ${esc(b.label)}</span>`).join('')}</div>
+    ${p.Verifikator ? `<p class="hint">Diverifikasi ${esc(p.Verifikator)} · ${esc(p.TglVerifikasi)}</p>` : ''}
+    ${p.Catatan ? `<div class="catatan"><b>Catatan:</b> ${esc(p.Catatan)}</div>` : ''}
+    <div class="form-bagian" style="margin-top:12px">
+      <h3>Verifikasi</h3>
+      <p class="hint">Kuota jalur ${esc(p.Jalur)}: ${diterimaJalur} / ${esc(j.Kuota)} terisi.</p>
+      <label class="form-pd">Catatan untuk pendaftar (wajib untuk Revisi & Ditolak)
+        <textarea id="catatan-verif" rows="2" maxlength="500" style="width:100%;margin-top:4px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text)">${esc(p.Catatan || '')}</textarea></label>
+      <div class="verif">
+        <button class="btn btn-ok" data-verif="Diterima" data-id="${esc(p.ID)}">✔ Terima</button>
+        <button class="btn btn-warn" data-verif="Revisi" data-id="${esc(p.ID)}">↺ Minta Revisi</button>
+        <button class="btn btn-bad" data-verif="Ditolak" data-id="${esc(p.ID)}">✕ Tolak</button>
+        <button class="btn btn-ghost" data-verif="Menunggu" data-id="${esc(p.ID)}">Kembalikan ke Menunggu</button>
+      </div>
+    </div>
+    <div class="row-gap" style="margin-top:10px">
+      <button class="btn btn-ghost btn-sm" data-aksi="edit-pd" data-id="${esc(p.ID)}">✏️ Ubah data</button>
+      <button class="btn btn-ghost btn-sm" data-aksi="bukti-pd" data-id="${esc(p.ID)}">⬇ Bukti pendaftaran</button>
+      ${isAdmin() ? `<button class="btn btn-ghost btn-sm" data-aksi="hapus-pd" data-id="${esc(p.ID)}">🗑️ Hapus</button>` : ''}
+    </div>`;
+  if (!$('#modal-detail').open) $('#modal-detail').showModal();
+}
+
+async function verifikasi(id, status, tombol) {
+  const catatan = $('#catatan-verif').value.trim();
+  if ((status === 'Revisi' || status === 'Ditolak') && !catatan) return toast('Tulis catatan untuk pendaftar.', 'error');
+  await jalankan(async () => {
+    gantiPendaftar(await api('verifikasi', State.token, id, status, catatan));
+    toast('Status: ' + status, 'ok');
+    bukaDetail(id);
+    renderHalaman();
+  }, tombol);
+}
+
+function bukaEdit(id) {
+  const p = State.pendaftar.find(x => x.ID === id);
+  const ada = {};
+  Object.keys(parseBerkas(p)).forEach(k => { ada[k] = true; });
+  $('#form-edit').ID.value = id;
+  $('#isi-form-edit').innerHTML = formPendaftarHtml(p, { jalur: State.jalur.filter(j => j.Aktif === 'Ya' || j.Nama === p.Jalur),
+    berkas: State.berkas, agama: State.agama, ada, wajibBerkas: false });
+  $('#modal-detail').close();
+  $('#modal-edit').showModal();
+}
+async function simpanEdit(e) {
+  e.preventDefault();
+  let isi;
+  try { isi = await ambilFormPendaftar(e.target); } catch (err) { return toast(err.message, 'error'); }
+  isi.data.ID = e.target.ID.value;
+  await jalankan(async () => {
+    gantiPendaftar(await api('ubahPendaftar', State.token, isi.data, isi.files));
+    $('#modal-edit').close();
+    toast('Data pendaftar diperbarui.', 'ok');
+    renderHalaman();
+  }, e.target.querySelector('[type=submit]'));
+}
+
+/* ==========================================================================
+ * 7. DAFTAR ULANG & KELAS
+ * ======================================================================== */
+function renderUlang() {
+  const D = State.pendaftar.filter(p => p.Status === 'Diterima');
+  const sudah = D.filter(p => p.DaftarUlang === 'Sudah').length;
+  $('#tab-ulang').innerHTML = [['Belum', 'Belum', D.length - sudah], ['Sudah', 'Sudah', sudah], ['', 'Semua diterima', D.length]]
+    .map(([v, l, n]) => `<button data-tab-ulang="${v}" class="${State.filterUlang === v ? 'on' : ''}">${l}<span>${n}</span></button>`).join('');
+  const jalur = $('#du-jalur').value, cari = $('#du-cari').value.trim().toLowerCase();
+  const list = D.filter(p => (!State.filterUlang || (p.DaftarUlang || 'Belum') === State.filterUlang) && (!jalur || p.Jalur === jalur) &&
+    (!cari || [p.NoDaftar, p.Nama].join(' ').toLowerCase().includes(cari))).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+  $('#du-list').innerHTML = list.length ? list.map(p => `
+    <div class="item">
+      <span class="no">${p.JK}</span>
+      <div class="item-main"><b>${esc(p.Nama)}</b><small>${esc(p.NoDaftar)} · Jalur ${esc(p.Jalur)} · ${esc(p.NoHP)}</small>
+        ${p.TglDaftarUlang ? `<small>Daftar ulang ${esc(p.TglDaftarUlang)}</small>` : ''}</div>
+      <div class="item-right">
+        ${p.DaftarUlang === 'Sudah'
+          ? `<button class="btn btn-ghost btn-sm" data-aksi="du" data-nilai="0" data-id="${esc(p.ID)}">Batalkan</button>`
+          : `<button class="btn btn-ok btn-sm" data-aksi="du" data-nilai="1" data-id="${esc(p.ID)}">✔ Sudah daftar ulang</button>`}
+      </div>
+    </div>`).join('') : '<div class="empty">Tidak ada data.</div>';
+}
+
+function opsiKelas(nilai) {
+  return `<option value="">(tanpa kelas)</option>` + State.kelas.map(k => `<option ${k.Nama === nilai ? 'selected' : ''}>${esc(k.Nama)}</option>`).join('');
+}
+function renderKelas() {
+  const siap = State.pendaftar.filter(p => p.Status === 'Diterima' && p.DaftarUlang === 'Sudah');
+  const tanpa = siap.filter(p => !p.Kelas).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+  const kap = State.kelas.reduce((s, k) => s + Number(k.Kapasitas), 0);
+  $('#kelas-ringkas').innerHTML = [['Siap dibagi', siap.length, 'utama'], ['Sudah dapat kelas', siap.length - tanpa.length, 'text-ok'],
+    ['Belum dapat kelas', tanpa.length, tanpa.length ? 'text-warn' : ''], ['Kapasitas total', kap, '']]
+    .map(([l, n, k]) => `<div class="card ${k}"><small>${l}</small><strong>${n}</strong></div>`).join('');
+  $('#panel-tanpa-kelas').innerHTML = `<h2>Belum Dapat Kelas (${tanpa.length})</h2>` + (tanpa.length ? tanpa.map(p => `
+    <div class="murid"><span>${esc(p.Nama)} <small class="hint">${p.JK} · ${p.Nilai === '' ? '-' : esc(p.Nilai)}</small></span>
+      <select data-pindah="${esc(p.ID)}" class="filter">${opsiKelas('')}</select></div>`).join('')
+    : '<p class="hint">Semua murid yang sudah daftar ulang sudah mendapat kelas.</p>');
+  $('#kelas-list').innerHTML = State.kelas.map(k => {
+    const m = siap.filter(p => p.Kelas === k.Nama).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+    const L = m.filter(p => p.JK === 'L').length;
+    const persen = Math.min(100, m.length / Number(k.Kapasitas) * 100);
+    const bernilai = m.filter(p => p.Nilai !== '' && p.Nilai !== null); // murid tanpa nilai tidak ikut dirata-rata
+    const rata = bernilai.length ? (bernilai.reduce((s, p) => s + Number(p.Nilai), 0) / bernilai.length).toFixed(1) : '-';
+    return `<div class="kelas-card">
+      <div class="panel-head" style="margin:0"><h3>${esc(k.Nama)}</h3>
+        ${isAdmin() ? `<span class="aksi"><button class="btn-icon" data-aksi="edit-kelas" data-id="${esc(k.ID)}" title="Ubah">✏️</button>
+        <button class="btn-icon" data-aksi="hapus-kelas" data-id="${esc(k.ID)}" title="Hapus">🗑️</button></span>` : ''}</div>
+      <small class="hint">${k.WaliKelas ? 'Wali: ' + esc(k.WaliKelas) + ' · ' : ''}L ${L} · P ${m.length - L} · rata-rata nilai ${rata}</small>
+      <div class="bar"><i class="${m.length >= k.Kapasitas ? 'penuh' : 'ok'}" style="width:${persen}%"></i></div>
+      <small><b>${m.length}</b> / ${esc(k.Kapasitas)} murid</small>
+      <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Lihat murid</summary>
+        ${m.map(p => `<div class="murid"><span>${esc(p.Nama)} <small class="hint">${p.JK}</small></span>
+          <select data-pindah="${esc(p.ID)}" class="filter">${opsiKelas(k.Nama)}</select></div>`).join('') || '<p class="hint">Belum ada murid.</p>'}
+      </details></div>`;
+  }).join('') || '<div class="empty">Belum ada kelas. Admin dapat menambah kelas.</div>';
+}
+
+/* ==========================================================================
+ * 8. PENGATURAN & LOG (admin)
+ * ======================================================================== */
+let simpanFormUmum = null;
+/** Buka modal formulir serbaguna. onSimpan(dataObj) dipanggil saat submit. */
+function bukaFormUmum(judul, isiHtml, onSimpan) {
+  $('#judul-form-umum').textContent = judul;
+  $('#isi-form-umum').innerHTML = isiHtml;
+  simpanFormUmum = onSimpan;
+  $('#modal-form').showModal();
+}
+
+function renderAtur() {
+  $$('#tab-atur button').forEach(b => b.classList.toggle('on', b.dataset.atur === State.atur));
+  const el = $('#isi-atur');
+  const s = State.pengaturan;
+  if (State.atur === 'sekolah') {
+    el.innerHTML = `<form id="form-sekolah" class="form-pd" novalidate>
+      ${fld('Nama Sekolah', 'NamaSekolah', s.NamaSekolah)}
+      <div class="form-2">${sel('Jenjang', 'Jenjang', ['SD', 'SMP', 'SMA', 'SMK', 'MI', 'MTs', 'MA'], s.Jenjang)}${fld('NPSN', 'NPSN', s.NPSN)}</div>
+      ${fld('Alamat', 'Alamat', s.Alamat)}
+      <div class="form-2">${fld('Kota/Kabupaten', 'Kota', s.Kota)}${fld('Telepon', 'Telepon', s.Telepon)}
+        ${fld('Email', 'Email', s.Email, 'email')}${fld('Kepala Sekolah', 'KepalaSekolah', s.KepalaSekolah)}
+        ${fld('Prefix Nomor Pendaftaran', 'PrefixNomor', s.PrefixNomor, 'text', 'maxlength="10"')}</div>
+      <p class="hint">Contoh nomor: ${esc((s.PrefixNomor || 'SPMB') + '-' + String(State.periode).slice(0, 4) + '-0001')}</p>
+      <div class="modal-actions" style="position:static"><button class="btn btn-primary" type="submit">Simpan</button></div></form>`;
+  } else if (State.atur === 'periode') {
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Periode / Arsip Tahunan</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-periode">+ Periode</button></div>
+      <p class="hint">Periode aktif dipakai halaman pendaftaran publik. Periode baru menyalin jalur dan kelas dari periode aktif.</p>` +
+      State.periodeList.map(p => `<div class="item"><span class="no">${esc(p.Kode.slice(2, 4))}</span>
+        <div class="item-main"><b>${esc(p.Nama)}</b><small>Daftar ${esc(p.Mulai)} s.d. ${esc(p.Selesai)} · Pengumuman ${esc(p.Pengumuman)} · Pendaftaran ${p.Buka === 'Ya' ? 'dibuka' : 'ditutup'}</small></div>
+        <div class="item-right">${p.Aktif === 'Ya' ? badge('Aktif', 'Terbit') : `<button class="btn btn-ghost btn-sm" data-aksi="aktif-periode" data-id="${esc(p.Kode)}">Jadikan aktif</button>`}
+          <button class="btn-icon" data-aksi="edit-periode" data-id="${esc(p.Kode)}">✏️</button></div></div>`).join('');
+  } else if (State.atur === 'jalur') {
+    const total = State.jalur.reduce((s2, j) => s2 + Number(j.Kuota), 0);
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Jalur & Kuota ${esc(State.periode)}</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-jalur">+ Jalur</button></div>
+      <p class="hint">Persentase kuota mengikuti juknis SPMB pemerintah daerah. Total daya tampung: <b>${total}</b>.</p>` +
+      State.jalur.map(j => `<div class="item"><span class="no">${total ? Math.round(j.Kuota / total * 100) : 0}%</span>
+        <div class="item-main"><b>${esc(j.Nama)}</b> ${j.Aktif === 'Ya' ? '' : badge('Nonaktif')}<small>Kuota ${esc(j.Kuota)}${j.PakaiNilai === 'Ya' ? ' · wajib nilai' : ''}</small><small>${esc(j.Keterangan)}</small></div>
+        <div class="item-right"><div class="aksi"><button class="btn-icon" data-aksi="edit-jalur" data-id="${esc(j.ID)}">✏️</button>
+          <button class="btn-icon" data-aksi="hapus-jalur" data-id="${esc(j.ID)}">🗑️</button></div></div></div>`).join('');
+  } else {
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Pengguna</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-user">+ Pengguna</button></div>` +
+      State.pengguna.map(u => `<div class="item"><span class="no">${u.Peran === 'admin' ? '👑' : '👤'}</span>
+        <div class="item-main"><b>${esc(u.Nama)}</b><small>@${esc(u.Username)} · ${esc(u.Peran)}</small></div>
+        <div class="item-right">${u.Aktif === 'Ya' ? '' : badge('Nonaktif')}<div class="aksi">
+          <button class="btn-icon" data-aksi="edit-user" data-id="${esc(u.Username)}">✏️</button>
+          <button class="btn-icon" data-aksi="hapus-user" data-id="${esc(u.Username)}">🗑️</button></div></div></div>`).join('');
+  }
+}
+
+function formPeriode(p) {
+  bukaFormUmum(p ? 'Ubah Periode ' + p.Kode : 'Periode Baru', `
+    ${fld('Kode Tahun Ajaran', 'Kode', p ? p.Kode : '', 'text', `placeholder="2028/2029" ${p ? 'readonly' : ''}`)}
+    ${fld('Nama', 'Nama', p ? p.Nama : '', 'text', 'placeholder="SPMB Tahun Ajaran 2028/2029"')}
+    <div class="form-2">${fld('Mulai Pendaftaran', 'Mulai', p ? p.Mulai : '', 'date')}${fld('Selesai Pendaftaran', 'Selesai', p ? p.Selesai : '', 'date')}
+      ${fld('Tanggal Pengumuman', 'Pengumuman', p ? p.Pengumuman : '', 'date')}${sel('Pendaftaran', 'Buka', [['Ya', 'Dibuka'], ['Tidak', 'Ditutup']], p ? p.Buka : 'Ya')}</div>
+    <label>Informasi Daftar Ulang <textarea name="InfoDaftarUlang" rows="3">${esc(p ? p.InfoDaftarUlang : '')}</textarea></label>`,
+    async d => { State.periodeList = await api('simpanPeriode', State.token, Object.assign(d, { baru: !p })); await muatAdmin(State.periode); });
+}
+function formJalur(j) {
+  bukaFormUmum(j ? 'Ubah Jalur' : 'Jalur Baru', `
+    ${fld('Nama Jalur', 'Nama', j ? j.Nama : '')}
+    <div class="form-2">${fld('Kuota', 'Kuota', j ? j.Kuota : '', 'number', 'min="0"')}
+      ${sel('Wajib nilai rata-rata?', 'PakaiNilai', [['Tidak', 'Tidak'], ['Ya', 'Ya']], j ? j.PakaiNilai : 'Tidak')}
+      ${sel('Status', 'Aktif', [['Ya', 'Aktif'], ['Tidak', 'Nonaktif']], j ? j.Aktif : 'Ya')}</div>
+    <label>Keterangan <textarea name="Keterangan" rows="2">${esc(j ? j.Keterangan : '')}</textarea></label>`,
+    async d => { State.jalur = await api('simpanJalur', State.token, Object.assign(d, { ID: j ? j.ID : '', Periode: State.periode, Kuota: Number(d.Kuota) })); renderAtur(); });
+}
+function formUser(u) {
+  bukaFormUmum(u ? 'Ubah Pengguna' : 'Pengguna Baru', `
+    ${fld('Username', 'Username', u ? u.Username : '', 'text', u ? 'readonly' : 'placeholder="huruf kecil, tanpa spasi"')}
+    ${fld('Nama', 'Nama', u ? u.Nama : '')}
+    <div class="form-2">${sel('Peran', 'Peran', [['panitia', 'Panitia'], ['admin', 'Admin']], u ? u.Peran : 'panitia')}
+      ${sel('Status', 'Aktif', [['Ya', 'Aktif'], ['Tidak', 'Nonaktif']], u ? u.Aktif : 'Ya')}</div>
+    ${fld(u ? 'Password baru (kosongkan bila tidak diganti)' : 'Password', 'Password', '', 'password', 'autocomplete="new-password"')}
+    <p class="hint">Minimal 8 karakter, berisi huruf dan angka.</p>`,
+    async d => { State.pengguna = await api('simpanPengguna', State.token, Object.assign(d, { baru: !u })); renderAtur(); });
+}
+function formKelas(k) {
+  bukaFormUmum(k ? 'Ubah Kelas' : 'Kelas Baru', `
+    <div class="form-2">${fld('Nama Kelas', 'Nama', k ? k.Nama : '', 'text', 'placeholder="VII-G"')}${fld('Kapasitas', 'Kapasitas', k ? k.Kapasitas : 32, 'number', 'min="1" max="60"')}</div>
+    ${fld('Wali Kelas', 'WaliKelas', k ? k.WaliKelas : '')}`,
+    async d => {
+      const r = await api('simpanKelas', State.token, Object.assign(d, { ID: k ? k.ID : '', Periode: State.periode, Kapasitas: Number(d.Kapasitas) }));
+      State.kelas = r.kelas; State.pendaftar = r.pendaftar; renderKelas();
+    });
+}
+
+function renderLog() {
+  const cari = $('#log-cari').value.trim().toLowerCase();
+  const list = State.log.filter(l => !cari || [l.Username, l.Aksi, l.Detail].join(' ').toLowerCase().includes(cari));
+  $('#log-list').innerHTML = `<table class="tbl"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Detail</th></tr></thead><tbody>` +
+    list.map(l => `<tr><td style="white-space:nowrap">${esc(l.Waktu)}</td><td>${esc(l.Username)}</td><td>${esc(l.Aksi)}</td><td>${esc(l.Detail)}</td></tr>`).join('') +
+    '</tbody></table>' + (list.length ? '' : '<div class="empty">Belum ada log.</div>');
+}
+
+/* ==========================================================================
+ * 9. GRAFIK, EVENT, MULAI
+ * ======================================================================== */
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function gambarGrafik(id, config) {
+  if (typeof Chart === 'undefined') return;
+  if (State.charts[id]) State.charts[id].destroy();
+  const t = cssVar('--muted');
+  config.options = {
+    responsive: true, maintainAspectRatio: false,
+    animation: false, // grafik langsung tampil penuh (anti-loading)
+    plugins: { legend: { labels: { color: t, boxWidth: 12 } } },
+    scales: { x: { ticks: { color: t }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: t, precision: 0 }, grid: { color: cssVar('--border') } } }
+  };
+  State.charts[id] = new Chart(document.getElementById(id), config);
+}
+function terapkanTema(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  $$('[data-tema-toggle]').forEach(b => { b.textContent = t === 'dark' ? '☀️' : '🌙'; });
+  try { localStorage.setItem(KUNCI_TEMA, t); } catch (e) { /* abaikan */ }
+  renderHalaman();
+}
+
+/** Satu pengendali klik untuk semua tombol aksi (event delegation). */
+async function klikAksi(e) {
+  const t = e.target;
+  const pub = t.closest('[data-pub]');
+  if (pub) {
+    const n = pub.dataset.pub;
+    if (n === 'daftar') return bukaFormPub('baru');
+    return bukaPub(n);
+  }
+  if (t.closest('[data-tema-toggle]')) return terapkanTema(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  if (t.closest('#btn-perbaiki')) return bukaFormPub('perbaikan');
+  if (t.closest('#btn-bukti-cek') || t.closest('#btn-bukti-sukses')) {
+    const k = t.closest('#btn-bukti-cek') ? State.cekKunci : State.buktiTerakhir;
+    return jalankan(async () => unduhFile(await api('unduhBukti', k.no, k.tgl)), t.closest('button'));
+  }
+  if (t.closest('#btn-cek-sukses')) {
+    $('#form-cek').NoDaftar.value = State.buktiTerakhir.no;
+    $('#form-cek').TanggalLahir.value = State.buktiTerakhir.tgl;
+    bukaPub('cek');
+    return $('#form-cek').requestSubmit();
+  }
+  if (t.closest('#btn-lagi')) { State.batasList += 120; return renderPendaftar(); }
+  const ts = t.closest('[data-tab-status]');
+  if (ts) { State.filterStatus = ts.dataset.tabStatus; State.batasList = 120; return renderPendaftar(); }
+  const tu = t.closest('[data-tab-ulang]');
+  if (tu) { State.filterUlang = tu.dataset.tabUlang; return renderUlang(); }
+  const ta = t.closest('[data-atur]');
+  if (ta) { State.atur = ta.dataset.atur; return renderAtur(); }
+  if (t.closest('[data-ekspor]')) return jalankan(async () => unduhFile(await api('eksporExcel', State.token, State.periode)), t.closest('button'));
+  const v = t.closest('[data-verif]');
+  if (v) return verifikasi(v.dataset.id, v.dataset.verif, v);
+
+  const a = t.closest('[data-aksi]');
+  if (!a) return;
+  const id = a.dataset.id;
+  switch (a.dataset.aksi) {
+    case 'detail': return bukaDetail(id);
+    case 'edit-pd': return bukaEdit(id);
+    case 'bukti-pd': return jalankan(async () => unduhFile(await api('unduhBuktiPanitia', State.token, id)), a);
+    case 'hapus-pd': {
+      const p = State.pendaftar.find(x => x.ID === id);
+      if (!await konfirmasi(`Hapus pendaftar ${p.Nama} (${p.NoDaftar}) beserta berkasnya?`)) return;
+      return jalankan(async () => { await api('hapusPendaftar', State.token, id); State.pendaftar = State.pendaftar.filter(x => x.ID !== id);
+        $('#modal-detail').close(); renderHalaman(); toast('Pendaftar dihapus.', 'ok'); }, a);
+    }
+    case 'du': return jalankan(async () => { gantiPendaftar(await api('daftarUlang', State.token, id, a.dataset.nilai === '1')); renderUlang(); }, a);
+    case 'edit-kelas': return formKelas(State.kelas.find(k => k.ID === id));
+    case 'hapus-kelas':
+      if (!await konfirmasi('Hapus kelas ini?')) return;
+      return jalankan(async () => { State.kelas = await api('hapusKelas', State.token, id); renderKelas(); }, a);
+    case 'tambah-periode': return formPeriode(null);
+    case 'edit-periode': return formPeriode(State.periodeList.find(p => p.Kode === id));
+    case 'aktif-periode':
+      if (!await konfirmasi(`Jadikan ${id} periode aktif? Halaman pendaftaran publik akan memakai periode ini.`)) return;
+      return jalankan(async () => { State.periodeList = await api('aktifkanPeriode', State.token, id); await muatAdmin(State.periode); }, a);
+    case 'tambah-jalur': return formJalur(null);
+    case 'edit-jalur': return formJalur(State.jalur.find(j => j.ID === id));
+    case 'hapus-jalur':
+      if (!await konfirmasi('Hapus jalur ini?')) return;
+      return jalankan(async () => { State.jalur = await api('hapusJalur', State.token, id); renderAtur(); }, a);
+    case 'tambah-user': return formUser(null);
+    case 'edit-user': return formUser(State.pengguna.find(u => u.Username === id));
+    case 'hapus-user':
+      if (!await konfirmasi(`Hapus pengguna @${id}?`)) return;
+      return jalankan(async () => { State.pengguna = await api('hapusPengguna', State.token, id); renderAtur(); }, a);
+  }
+}
+
+function pasangEvent() {
+  document.addEventListener('click', klikAksi);
+  // Pindah kelas lewat dropdown
+  document.addEventListener('change', e => {
+    const s = e.target.closest('[data-pindah]');
+    if (!s) return;
+    jalankan(async () => { gantiPendaftar(await api('aturKelas', State.token, s.dataset.pindah, s.value)); renderKelas(); toast('Kelas diperbarui.', 'ok'); })
+      .then(() => renderKelas());
+  });
+  $$('#nav button').forEach(b => b.addEventListener('click', () => bukaHalaman(b.dataset.page)));
+  $$('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+  $('#btn-masuk').addEventListener('click', () => $('#modal-login').showModal());
+  $('#form-login').addEventListener('submit', kirimLogin);
+  $('#btn-keluar').addEventListener('click', keluar);
+  $('#form-pub').addEventListener('submit', kirimFormPub);
+  $('#form-cek').addEventListener('submit', cekStatus);
+  $('#form-edit').addEventListener('submit', simpanEdit);
+  $('#pilih-periode').addEventListener('change', e => jalankan(() => muatAdmin(e.target.value)));
+  let tunda;
+  const nanti = fn => () => { clearTimeout(tunda); tunda = setTimeout(fn, 180); };
+  ['#pd-jalur', '#pd-urut'].forEach(s => $(s).addEventListener('change', renderPendaftar));
+  $('#pd-cari').addEventListener('input', nanti(renderPendaftar));
+  $('#du-jalur').addEventListener('change', renderUlang);
+  $('#du-cari').addEventListener('input', nanti(renderUlang));
+  $('#log-cari').addEventListener('input', nanti(renderLog));
+  $('#btn-tambah-kelas').addEventListener('click', () => formKelas(null));
+  $('#btn-bagi').addEventListener('click', () => { $('#modal-bagi').returnValue = ''; $('#modal-bagi').showModal(); });
+  $('#modal-bagi').addEventListener('close', () => {
+    const v = $('#modal-bagi').returnValue;
+    if (v !== 'sisa' && v !== 'ulang') return;
+    jalankan(async () => {
+      const r = await api('bagiKelasOtomatis', State.token, State.periode, v === 'ulang');
+      State.pendaftar = r.pendaftar;
+      renderKelas();
+      toast(`${r.dibagi} murid dibagi ke kelas${r.tersisa ? ', ' + r.tersisa + ' tidak kebagian (kelas penuh)' : ''}.`, r.tersisa ? 'error' : 'ok');
+    });
+  });
+  $('#btn-akun').addEventListener('click', () => bukaFormUmum('Ganti Password', `
+    ${fld('Password lama', 'lama', '', 'password', 'autocomplete="current-password"')}
+    ${fld('Password baru', 'baru', '', 'password', 'autocomplete="new-password"')}
+    <p class="hint">Minimal 8 karakter, berisi huruf dan angka.</p>`,
+    async d => { await api('gantiPassword', State.token, d.lama, d.baru); toast('Password diganti.', 'ok'); }));
+  $('#form-umum').addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    await jalankan(async () => { await simpanFormUmum(d); $('#modal-form').close(); toast('Tersimpan.', 'ok'); }, e.target.querySelector('[type=submit]'));
+  });
+  // Form sekolah dibuat dinamis, jadi pakai delegation
+  document.addEventListener('submit', e => {
+    if (e.target.id !== 'form-sekolah') return;
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    jalankan(async () => { State.pengaturan = await api('simpanPengaturan', State.token, d); $('#adm-sekolah').textContent = State.pengaturan.NamaSekolah; toast('Data sekolah tersimpan.', 'ok'); },
+      e.target.querySelector('[type=submit]'));
+  });
+}
+
+async function init() {
+  let tema = null;
+  try { tema = localStorage.getItem(KUNCI_TEMA); } catch (e) { /* abaikan */ }
+  tema = tema || document.documentElement.getAttribute('data-theme') ||
+         (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', tema);
+  $$('[data-tema-toggle]').forEach(b => { b.textContent = tema === 'dark' ? '☀️' : '🌙'; });
+  pasangEvent();
+  await muatInfo();
+  // Lanjutkan sesi panitia jika token masih tersimpan di tab ini.
+  const t = bacaLokal(KUNCI_TOKEN);
+  if (t) { State.token = t; await jalankan(() => muatAdmin(null)); }
+}
+document.addEventListener('DOMContentLoaded', init);
+</script>
+
+</body>
+</html>
