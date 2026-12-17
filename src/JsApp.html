@@ -1,0 +1,860 @@
+<script>
+/* ============================================================================
+   JsApp.html  (LOGIKA BROWSER SPMB Online)
+   ----------------------------------------------------------------------------
+   Dua sisi dalam satu halaman:
+     PUBLIK : getInfoPublik -> beranda, daftar, cek status, perbaikan, bukti
+     PANEL  : login -> token -> getDataAdmin (SATU panggilan per periode)
+              lalu semua menu, filter, grafik dihitung di browser.
+   Token login disimpan di sessionStorage (hilang saat tab ditutup).
+
+   Daftar isi:
+     1. State & util          5. Panel: dashboard
+     2. Server & unduhan      6. Panel: pendaftar & verifikasi
+     3. Publik                7. Panel: daftar ulang & kelas
+     4. Login & muat panel    8. Panel: pengaturan & log
+                              9. Grafik, event, mulai
+   ========================================================================== */
+'use strict';
+
+/* ==========================================================================
+ * 1. STATE & UTIL
+ * ======================================================================== */
+const State = {
+  info: null,                       // data publik
+  pubMode: 'baru', cekKunci: null,  // mode formulir publik & kredensial cek status
+  hasilCek: null, buktiTerakhir: null,
+  token: null, user: null,          // sesi panel
+  periodeList: [], periode: null, pengaturan: {}, jalur: [], kelas: [], pendaftar: [], pengguna: [], log: [],
+  berkas: [], agama: [], hariIni: null,
+  halaman: 'dashboard', filterStatus: '', filterUlang: 'Belum', atur: 'sekolah', charts: {}, batasList: 120
+};
+const KUNCI_TEMA = 'spmb-tema', KUNCI_TOKEN = 'spmb-token';
+const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const STATUS = ['Menunggu', 'Revisi', 'Diterima', 'Ditolak'];
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+/** Escape HTML untuk SEMUA teks dari data (anti XSS). */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function tglIndo(s) {
+  const p = String(s || '').slice(0, 10).split('-');
+  return p.length === 3 && NAMA_BULAN[Number(p[1]) - 1] ? `${Number(p[2])} ${NAMA_BULAN[Number(p[1]) - 1]} ${p[0]}` : esc(s || '-');
+}
+const badge = (t, k) => t ? `<span class="badge b-${esc(k || t)}">${esc(t)}</span>` : '';
+const linkBerkas = (url, label) =>
+  url && (/^https:\/\//.test(url) || /^#berkas-/.test(url)) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : '';
+const parseBerkas = p => { try { return JSON.parse(p.Berkas || '{}'); } catch (e) { return {}; } };
+const isAdmin = () => State.user && State.user.peran === 'admin';
+const simpanLokal = (k, v) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) { /* abaikan */ } };
+const bacaLokal = k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } };
+
+function toast(pesan, type = 'info') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = pesan;
+  $('#toast-wrap').appendChild(el);
+  setTimeout(() => el.remove(), type === 'error' ? 6000 : 3200);
+}
+let jumlahLoading = 0;
+function setLoading(on) { jumlahLoading += on ? 1 : -1; $('#loading').hidden = jumlahLoading <= 0; }
+const pesanError = e => (e && e.message ? e.message : String(e)).replace(/^Error:\s*/, '').replace(/^SESI_HABIS:\s*/, '');
+
+function konfirmasi(pesan) {
+  return new Promise(res => {
+    const d = $('#modal-konfirmasi');
+    $('#teks-konfirmasi').textContent = pesan;
+    d.returnValue = '';
+    d.onclose = () => res(d.returnValue === 'ya');
+    d.showModal();
+  });
+}
+function bacaFile(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res({ namaFile: file.name, mimeType: file.type, base64: String(r.result).split(',')[1] });
+    r.onerror = () => rej(new Error('Gagal membaca file ' + file.name));
+    r.readAsDataURL(file);
+  });
+}
+/** Potongan HTML input. Semua nilai di-escape. */
+const fld = (label, name, val = '', type = 'text', attr = '') =>
+  `<label>${label} <input name="${name}" type="${type}" value="${esc(val)}" ${attr}></label>`;
+const sel = (label, name, opsi, val = '', attr = '') =>
+  `<label>${label} <select name="${name}" ${attr}>${opsi.map(o => {
+    const [v, t] = Array.isArray(o) ? o : [o, o];
+    return `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(t)}</option>`;
+  }).join('')}</select></label>`;
+
+/* ==========================================================================
+ * 2. SERVER & UNDUHAN
+ * ======================================================================== */
+function api(fn, ...args) {
+  return new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
+}
+/** Jalankan aksi server. Jika sesi habis, otomatis keluar ke halaman publik. */
+async function jalankan(aksi, tombol) {
+  setLoading(true);
+  if (tombol) tombol.disabled = true;
+  try { return await aksi(); }
+  catch (e) {
+    if (/SESI_HABIS/.test(e && e.message)) { keluarLokal(); }
+    toast(pesanError(e), 'error');
+    console.error(e);
+  } finally { setLoading(false); if (tombol) tombol.disabled = false; }
+}
+/** Unduh {namaFile, mimeType, base64}. window.unduhKustom dipakai versi demo. */
+async function unduhFile(f) {
+  if (window.unduhKustom) return window.unduhKustom(f);
+  const bin = atob(f.base64), b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([b], { type: f.mimeType }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: f.namaFile });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('File siap: ' + f.namaFile, 'ok');
+}
+
+/* ==========================================================================
+ * 3. PUBLIK
+ * ======================================================================== */
+async function muatInfo() {
+  await jalankan(async () => {
+    State.info = await api('getInfoPublik');
+    renderPublik();
+  });
+}
+
+function renderPublik() {
+  const { sekolah: s, periode: p, jalur, berkas } = State.info;
+  $('#pub-sekolah').textContent = s.NamaSekolah;
+  $('#pub-periode').textContent = p.Nama;
+  $('#pub-judul').textContent = 'Penerimaan Murid Baru ' + p.Kode;
+  $('#pub-alamat').textContent = `${s.NamaSekolah} · ${s.Alamat}, ${s.Kota}${s.Telepon ? ' · ' + s.Telepon : ''}`;
+  const st = $('#pub-status');
+  st.textContent = p.buka ? 'Pendaftaran dibuka' : 'Pendaftaran ditutup';
+  st.classList.toggle('tutup', !p.buka);
+  $('#btn-daftar-hero').disabled = !p.buka;
+  $('#jd-mulai').textContent = tglIndo(p.Mulai);
+  $('#jd-selesai').textContent = tglIndo(p.Selesai);
+  $('#jd-umum').textContent = tglIndo(p.Pengumuman);
+  $('#pub-jalur').innerHTML = jalur.map(j => {
+    const persen = j.Kuota ? Math.min(100, j.Pendaftar / j.Kuota * 100) : 0;
+    return `<div class="jalur-card"><h3>Jalur ${esc(j.Nama)}</h3>
+      <small class="hint">${esc(j.Keterangan)}</small>
+      <div class="bar"><i class="${j.Pendaftar >= j.Kuota ? 'penuh' : ''}" style="width:${persen}%"></i></div>
+      <small><b>${j.Pendaftar}</b> pendaftar · kuota <b>${j.Kuota}</b></small></div>`;
+  }).join('') || '<div class="empty">Belum ada jalur dibuka.</div>';
+  $('#pub-berkas').innerHTML = berkas.map(b => `<div class="berkas-row"><span>${esc(b.label)} ${b.wajib ? '<span class="wajib">*wajib</span>' : '<span class="hint">(jika ada)</span>'}</span></div>`).join('');
+}
+
+function bukaPub(nama) {
+  $('#view-admin').classList.remove('aktif');
+  $('#view-publik').classList.add('aktif');
+  document.body.classList.remove('mode-admin');
+  $$('#view-publik .page').forEach(p => p.classList.toggle('active', p.id === 'pub-' + nama));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/**
+ * Formulir pendaftar yang sama untuk publik, perbaikan, dan edit panitia.
+ * @param {Object} d data awal
+ * @param {{jalur:Object[], berkas:Object[], agama:string[], ada:Object, wajibBerkas:boolean}} o
+ */
+function formPendaftarHtml(d, o) {
+  d = d || {};
+  const radioJalur = o.jalur.map(j => `
+    <label><input type="radio" name="Jalur" value="${esc(j.Nama)}" ${d.Jalur === j.Nama ? 'checked' : ''}>
+      <span><b>${esc(j.Nama)}</b>${j.PakaiNilai === 'Ya' ? ' <small class="hint">(wajib nilai)</small>' : ''}<br><small class="hint">${esc(j.Keterangan || '')}</small></span></label>`).join('');
+  const berkas = o.berkas.map(b => {
+    const ada = o.ada && o.ada[b.key];
+    const wajib = b.wajib && o.wajibBerkas && !ada;
+    return `<div class="berkas-row">
+      <span>${esc(b.label)} ${wajib ? '<span class="wajib">*wajib</span>' : ''} ${ada ? '<span class="badge b-Terbit">sudah diunggah</span>' : ''}</span>
+      <input type="file" name="berkas_${b.key}" accept="image/jpeg,image/png,image/webp,application/pdf" ${wajib ? 'data-wajib="1"' : ''}>
+      ${ada ? '<small class="hint">Pilih file hanya jika ingin mengganti.</small>' : ''}</div>`;
+  }).join('');
+  return `
+    <div class="form-bagian"><h3>1. Jalur Pendaftaran</h3><div class="pilih-jalur">${radioJalur}</div></div>
+    <div class="form-bagian"><h3>2. Data Calon Murid</h3>
+      ${fld('Nama Lengkap (sesuai akta)', 'Nama', d.Nama, 'text', 'maxlength="80" autocomplete="name"')}
+      <div class="form-2">
+        ${fld('NISN (10 digit)', 'NISN', d.NISN, 'text', 'inputmode="numeric" maxlength="10"')}
+        ${fld('NIK (16 digit)', 'NIK', d.NIK, 'text', 'inputmode="numeric" maxlength="16"')}
+        ${sel('Jenis Kelamin', 'JK', [['', 'Pilih'], ['L', 'Laki-laki'], ['P', 'Perempuan']], d.JK)}
+        ${sel('Agama', 'Agama', [['', 'Pilih'], ...o.agama], d.Agama)}
+        ${fld('Tempat Lahir', 'TempatLahir', d.TempatLahir, 'text', 'maxlength="40"')}
+        ${fld('Tanggal Lahir', 'TanggalLahir', d.TanggalLahir, 'date')}
+      </div>
+      ${fld('Asal Sekolah', 'AsalSekolah', d.AsalSekolah, 'text', 'maxlength="80"')}
+      <label>Alamat Lengkap <textarea name="Alamat" rows="2" maxlength="200">${esc(d.Alamat || '')}</textarea></label>
+    </div>
+    <div class="form-bagian"><h3>3. Orang Tua & Kontak</h3>
+      <div class="form-2">
+        ${fld('Nama Ayah', 'NamaAyah', d.NamaAyah, 'text', 'maxlength="80"')}
+        ${fld('Nama Ibu Kandung', 'NamaIbu', d.NamaIbu, 'text', 'maxlength="80"')}
+        ${fld('No. HP / WhatsApp', 'NoHP', d.NoHP, 'tel', 'placeholder="0812xxxx" maxlength="16"')}
+        ${fld('Email (opsional)', 'Email', d.Email, 'email', 'maxlength="80"')}
+      </div>
+    </div>
+    <div class="form-bagian"><h3>4. Nilai & Prestasi</h3>
+      ${fld('Nilai Rata-rata Rapor (0-100)', 'Nilai', d.Nilai, 'number', 'min="0" max="100" step="0.01"')}
+      <label>Prestasi (opsional) <textarea name="Prestasi" rows="2" maxlength="300" placeholder="Contoh: Juara 1 Olimpiade Matematika tingkat kota 2026">${esc(d.Prestasi || '')}</textarea></label>
+    </div>
+    <div class="form-bagian"><h3>5. Unggah Berkas</h3><p class="hint">JPG, PNG, WEBP, atau PDF, maksimal 2 MB per berkas.</p>${berkas}</div>`;
+}
+
+/** Ambil isi formulir + file (dibaca menjadi Base64). Validasi ringan di browser. */
+async function ambilFormPendaftar(form) {
+  const f = new FormData(form);
+  const data = {};
+  ['Jalur', 'Nama', 'NISN', 'NIK', 'JK', 'Agama', 'TempatLahir', 'TanggalLahir', 'AsalSekolah', 'Alamat',
+   'NamaAyah', 'NamaIbu', 'NoHP', 'Email', 'Nilai', 'Prestasi'].forEach(k => { data[k] = String(f.get(k) || '').trim(); });
+  if (!data.Jalur) throw new Error('Pilih jalur pendaftaran.');
+  if (!/^\d{10}$/.test(data.NISN)) throw new Error('NISN harus 10 digit angka.');
+  if (!/^\d{16}$/.test(data.NIK)) throw new Error('NIK harus 16 digit angka.');
+  for (const [k, l] of [['Nama', 'Nama lengkap'], ['JK', 'Jenis kelamin'], ['Agama', 'Agama'], ['TempatLahir', 'Tempat lahir'],
+    ['TanggalLahir', 'Tanggal lahir'], ['AsalSekolah', 'Asal sekolah'], ['Alamat', 'Alamat'], ['NamaIbu', 'Nama ibu'], ['NoHP', 'No. HP']]) {
+    if (!data[k]) throw new Error(l + ' wajib diisi.');
+  }
+  const files = {};
+  for (const inp of $$('input[type=file]', form)) {
+    const file = inp.files[0];
+    const key = inp.name.replace('berkas_', '');
+    if (!file) { if (inp.dataset.wajib) throw new Error('Unggah ' + inp.closest('.berkas-row').querySelector('span').textContent.replace(/\*wajib.*/, '').trim() + '.'); continue; }
+    if (file.size > 2 * 1024 * 1024) throw new Error(file.name + ' lebih dari 2 MB.');
+    files[key] = await bacaFile(file);
+  }
+  return { data, files };
+}
+
+/** Buka formulir publik: mode "baru" atau "perbaikan" (saat status Revisi). */
+function bukaFormPub(mode) {
+  const i = State.info;
+  State.pubMode = mode;
+  const perbaikan = mode === 'perbaikan';
+  if (!perbaikan && !i.periode.buka) return toast('Pendaftaran sedang ditutup.', 'error');
+  const h = State.hasilCek || {};
+  const ada = {};
+  if (perbaikan) (h.Berkas || []).forEach(b => { ada[b.key] = b.ada; });
+  $('#judul-form-pub').textContent = perbaikan ? 'Perbaikan Data ' + h.NoDaftar : 'Formulir Pendaftaran';
+  $('#sub-form-pub').textContent = perbaikan ? 'Perbaiki sesuai catatan panitia, lalu kirim ulang.' : i.periode.Nama;
+  $('#isi-form-pub').innerHTML = (perbaikan ? `<div class="catatan"><b>Catatan panitia:</b> ${esc(h.Catatan)}</div>` : '') +
+    formPendaftarHtml(perbaikan ? h.Data : {}, { jalur: i.jalur, berkas: i.berkas, agama: i.agama, ada, wajibBerkas: true });
+  $('#blok-setuju').hidden = perbaikan;
+  $('#btn-kirim-pub').textContent = perbaikan ? 'Kirim Perbaikan' : 'Kirim Pendaftaran';
+  bukaPub('daftar');
+}
+
+async function kirimFormPub(e) {
+  e.preventDefault();
+  const form = e.target;
+  let isi;
+  try { isi = await ambilFormPendaftar(form); } catch (err) { return toast(err.message, 'error'); }
+  if (State.pubMode === 'baru') {
+    if (!form.Setuju.checked) return toast('Centang pernyataan kebenaran data.', 'error');
+    isi.data.Setuju = true;
+    if (!await konfirmasi('Kirim pendaftaran? Pastikan data dan berkas sudah benar.')) return;
+    await jalankan(async () => {
+      const r = await api('daftar', isi.data, isi.files);
+      State.buktiTerakhir = { no: r.NoDaftar, tgl: isi.data.TanggalLahir };
+      $('#sukses-nomor').textContent = r.NoDaftar;
+      $('#sukses-detail').textContent = `${r.Nama} · Jalur ${r.Jalur} · Pengumuman ${tglIndo(r.Pengumuman).replace(/&[^;]+;/g, '')}`;
+      form.reset();
+      bukaPub('sukses');
+      muatInfo(); // perbarui jumlah pendaftar per jalur
+    }, $('#btn-kirim-pub'));
+  } else {
+    const k = State.cekKunci;
+    await jalankan(async () => {
+      State.hasilCek = await api('perbaikiPendaftaran', k.no, k.tgl, isi.data, isi.files);
+      toast('Perbaikan terkirim. Status kembali menunggu verifikasi.', 'ok');
+      renderHasilCek();
+      bukaPub('cek');
+    }, $('#btn-kirim-pub'));
+  }
+}
+
+async function cekStatus(e) {
+  e.preventDefault();
+  const f = e.target;
+  const no = f.NoDaftar.value.trim(), tgl = f.TanggalLahir.value;
+  if (!no || !tgl) return toast('Isi nomor pendaftaran dan tanggal lahir.', 'error');
+  await jalankan(async () => {
+    State.hasilCek = await api('cekStatus', no, tgl);
+    State.cekKunci = { no, tgl };
+    renderHasilCek();
+  }, f.querySelector('[type=submit]'));
+}
+
+function renderHasilCek() {
+  const h = State.hasilCek;
+  if (!h) { $('#hasil-cek').innerHTML = ''; return; }
+  const st = h.Status;
+  const lolosVerif = st === 'Diterima' || st === 'Ditolak' || st === 'Menunggu Pengumuman';
+  const langkah = [
+    ['Terdaftar', 'done', tglIndo(h.DibuatPada)],
+    ['Verifikasi berkas', st === 'Menunggu' ? 'now' : st === 'Revisi' ? 'now' : 'done', st === 'Revisi' ? 'Perlu perbaikan' : st === 'Menunggu' ? 'Sedang diperiksa panitia' : 'Selesai'],
+    ['Pengumuman', st === 'Diterima' || st === 'Ditolak' ? 'done' : lolosVerif ? 'now' : '', tglIndo(h.Pengumuman)],
+    ['Daftar ulang', h.DaftarUlang === 'Sudah' ? 'done' : st === 'Diterima' ? 'now' : '', h.DaftarUlang || '-'],
+    ['Pembagian kelas', h.Kelas ? 'done' : '', h.Kelas || '-']
+  ];
+  $('#hasil-cek').innerHTML = `
+    <div class="panel">
+      <div class="status-besar st-${esc(st.replace(/\s/g, '-'))}"><small>Status</small><b>${esc(st)}</b></div>
+      <div class="detail-grid">
+        <div><small>Nomor</small>${esc(h.NoDaftar)}</div><div><small>Nama</small>${esc(h.Nama)}</div>
+        <div><small>Jalur</small>${esc(h.Jalur)}</div><div><small>Asal sekolah</small>${esc(h.AsalSekolah)}</div>
+      </div>
+      ${h.Catatan ? `<div class="catatan"><b>Catatan panitia:</b> ${esc(h.Catatan)}</div>` : ''}
+      ${st === 'Menunggu Pengumuman' ? `<p class="hint">Hasil seleksi diumumkan pada ${tglIndo(h.Pengumuman)}.</p>` : ''}
+      ${h.InfoDaftarUlang ? `<div class="catatan" style="border-color:var(--ok)"><b>Daftar ulang:</b> ${esc(h.InfoDaftarUlang)}</div>` : ''}
+      <h2 style="margin-top:14px">Tahapan</h2>
+      <ul class="timeline">${langkah.map(l => `<li class="${l[1]}"><b>${l[0]}</b><br><small class="hint">${l[2]}</small></li>`).join('')}</ul>
+      <div class="row-gap">
+        ${st === 'Revisi' ? '<button class="btn btn-warn" id="btn-perbaiki">✏️ Perbaiki Data</button>' : ''}
+        <button class="btn btn-ghost" id="btn-bukti-cek">⬇ Bukti Pendaftaran</button>
+      </div>
+    </div>`;
+}
+
+/* ==========================================================================
+ * 4. LOGIN & MUAT PANEL
+ * ======================================================================== */
+async function kirimLogin(e) {
+  e.preventDefault();
+  const f = e.target;
+  await jalankan(async () => {
+    const r = await api('login', f.u.value.trim(), f.p.value);
+    State.token = r.token;
+    simpanLokal(KUNCI_TOKEN, r.token);
+    f.reset();
+    $('#modal-login').close();
+    toast('Selamat datang, ' + r.nama + '.', 'ok');
+    await muatAdmin(null);
+  }, f.querySelector('[type=submit]'));
+}
+
+async function muatAdmin(periode) {
+  const d = await api('getDataAdmin', State.token, periode);
+  Object.assign(State, {
+    user: d.user, pengaturan: d.pengaturan, periodeList: d.periodeList, periode: d.periode, jalur: d.jalur,
+    kelas: d.kelas, pendaftar: d.pendaftar, pengguna: d.pengguna || [], log: d.log || [],
+    berkas: d.berkas, agama: d.agama, hariIni: d.hariIni
+  });
+  $('#view-publik').classList.remove('aktif');
+  $('#view-admin').classList.add('aktif');
+  document.body.classList.add('mode-admin');
+  $('#adm-sekolah').textContent = State.pengaturan.NamaSekolah || 'Panel SPMB';
+  $('#adm-user').textContent = `${State.user.nama} · ${State.user.peran}`;
+  $$('[data-admin]').forEach(el => { el.hidden = !isAdmin(); });
+  $('#pilih-periode').innerHTML = State.periodeList.map(p =>
+    `<option value="${esc(p.Kode)}">${esc(p.Kode)}${p.Aktif === 'Ya' ? ' (aktif)' : ''}</option>`).join('');
+  $('#pilih-periode').value = State.periode;
+  const opsiJalur = '<option value="">Semua jalur</option>' + State.jalur.map(j => `<option>${esc(j.Nama)}</option>`).join('');
+  $('#pd-jalur').innerHTML = opsiJalur;
+  $('#du-jalur').innerHTML = opsiJalur;
+  if (!isAdmin() && ['pengaturan', 'log'].includes(State.halaman)) State.halaman = 'dashboard';
+  bukaHalaman(State.halaman);
+}
+
+async function keluar() {
+  const t = State.token;
+  keluarLokal();
+  if (t) { try { await api('logout', t); } catch (e) { /* abaikan */ } }
+  toast('Kamu sudah keluar.', 'ok');
+}
+function keluarLokal() {
+  State.token = null; State.user = null;
+  simpanLokal(KUNCI_TOKEN, null);
+  bukaPub('beranda');
+}
+
+function bukaHalaman(nama) {
+  State.halaman = nama;
+  $$('#view-admin .page').forEach(p => p.classList.toggle('active', p.id === 'page-' + nama));
+  $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.page === nama));
+  renderHalaman();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function renderHalaman() {
+  if (!State.user) return;
+  ({ dashboard: renderDashboard, pendaftar: renderPendaftar, ulang: renderUlang, kelas: renderKelas,
+     pengaturan: renderAtur, log: renderLog }[State.halaman] || renderDashboard)();
+}
+/** Ganti satu pendaftar di State setelah diubah server. */
+function gantiPendaftar(p) {
+  State.pendaftar = State.pendaftar.map(x => (x.ID === p.ID ? p : x));
+}
+
+/* ==========================================================================
+ * 5. DASHBOARD
+ * ======================================================================== */
+const hitung = (list, st) => list.filter(p => p.Status === st).length;
+function renderDashboard() {
+  const P = State.pendaftar;
+  const periode = State.periodeList.find(p => p.Kode === State.periode) || {};
+  $('#dash-sub').textContent = `${periode.Nama || ''} · daftar ${tglIndo(periode.Mulai).replace(/&[^;]+;/g, '')} s.d. ${tglIndo(periode.Selesai).replace(/&[^;]+;/g, '')}`;
+  const du = P.filter(p => p.DaftarUlang === 'Sudah').length;
+  const totalKuota = State.jalur.reduce((s, j) => s + Number(j.Kuota), 0);
+  $('#dash-cards').innerHTML = [
+    ['Total pendaftar', P.length, 'utama'], ['Menunggu', hitung(P, 'Menunggu'), ''], ['Revisi', hitung(P, 'Revisi'), 'text-warn'],
+    ['Diterima', `${hitung(P, 'Diterima')}<small style="display:inline;font-size:.8rem"> / ${totalKuota}</small>`, 'text-ok'],
+    ['Ditolak', hitung(P, 'Ditolak'), 'text-bad'], ['Daftar ulang', du, '']
+  ].map(([l, n, k]) => `<div class="card ${k}"><small>${l}</small><strong>${n}</strong></div>`).join('');
+
+  gambarGrafik('chart-jalur', {
+    type: 'bar',
+    data: {
+      labels: State.jalur.map(j => j.Nama),
+      datasets: [
+        { label: 'Kuota', data: State.jalur.map(j => Number(j.Kuota)), backgroundColor: cssVar('--border'), borderRadius: 4 },
+        { label: 'Pendaftar', data: State.jalur.map(j => P.filter(p => p.Jalur === j.Nama).length), backgroundColor: cssVar('--accent'), borderRadius: 4 },
+        { label: 'Diterima', data: State.jalur.map(j => P.filter(p => p.Jalur === j.Nama && p.Status === 'Diterima').length), backgroundColor: cssVar('--ok'), borderRadius: 4 }
+      ]
+    }
+  });
+
+  // Pendaftar per hari (30 hari terakhir yang ada pendaftarnya)
+  const perHari = {};
+  P.forEach(p => { const t = String(p.DibuatPada).slice(0, 10); perHari[t] = (perHari[t] || 0) + 1; });
+  const hari = Object.keys(perHari).sort().slice(-30);
+  gambarGrafik('chart-harian', {
+    type: 'bar',
+    data: { labels: hari.map(h => h.slice(8, 10) + '/' + h.slice(5, 7)),
+            datasets: [{ label: 'Pendaftar baru', data: hari.map(h => perHari[h]), backgroundColor: cssVar('--primary'), borderRadius: 4 }] }
+  });
+
+  $('#dash-kuota').innerHTML = State.jalur.map(j => {
+    const d = P.filter(p => p.Jalur === j.Nama && p.Status === 'Diterima').length;
+    const persen = Number(j.Kuota) ? Math.min(100, d / j.Kuota * 100) : 0;
+    return `<div style="margin-bottom:10px"><div class="panel-head" style="margin:0"><b>${esc(j.Nama)}</b><small>${d} / ${esc(j.Kuota)} diterima</small></div>
+      <div class="bar"><i class="${d >= j.Kuota ? 'penuh' : 'ok'}" style="width:${persen}%"></i></div></div>`;
+  }).join('') || '<div class="empty">Belum ada jalur.</div>';
+
+  const asal = {};
+  P.forEach(p => { asal[p.AsalSekolah] = (asal[p.AsalSekolah] || 0) + 1; });
+  $('#dash-asal').innerHTML = Object.entries(asal).sort((a, b) => b[1] - a[1]).slice(0, 6)
+    .map(([n, c]) => `<div class="murid"><span>${esc(n)}</span><b>${c}</b></div>`).join('') || '<div class="empty">Belum ada data.</div>';
+  const L = P.filter(p => p.JK === 'L').length, Pr = P.length - L;
+  $('#dash-jk').innerHTML = P.length ? `<div class="murid"><span>Laki-laki</span><b>${L} (${Math.round(L / P.length * 100)}%)</b></div>
+    <div class="murid"><span>Perempuan</span><b>${Pr} (${Math.round(Pr / P.length * 100)}%)</b></div>` : '';
+}
+
+/* ==========================================================================
+ * 6. PENDAFTAR & VERIFIKASI
+ * ======================================================================== */
+function renderPendaftar() {
+  const P = State.pendaftar;
+  $('#tab-status').innerHTML = [['', 'Semua', P.length], ...STATUS.map(s => [s, s, hitung(P, s)])]
+    .map(([v, l, n]) => `<button data-tab-status="${v}" class="${State.filterStatus === v ? 'on' : ''}">${l}<span>${n}</span></button>`).join('');
+  const jalur = $('#pd-jalur').value, cari = $('#pd-cari').value.trim().toLowerCase(), urut = $('#pd-urut').value;
+  const list = P.filter(p => (!State.filterStatus || p.Status === State.filterStatus) && (!jalur || p.Jalur === jalur) &&
+    (!cari || [p.NoDaftar, p.Nama, p.NISN, p.AsalSekolah].join(' ').toLowerCase().includes(cari)));
+  const fn = { baru: (a, b) => b.Urut - a.Urut, lama: (a, b) => a.Urut - b.Urut, nama: (a, b) => String(a.Nama).localeCompare(String(b.Nama)),
+               nilai: (a, b) => (Number(b.Nilai) || 0) - (Number(a.Nilai) || 0) }[urut];
+  list.sort(fn);
+  const tampil = list.slice(0, State.batasList);
+  $('#pd-list').innerHTML = list.length ? tampil.map(p => `
+    <div class="item" data-aksi="detail" data-id="${esc(p.ID)}" style="cursor:pointer">
+      <span class="no">${esc(String(p.Urut).padStart(3, '0'))}</span>
+      <div class="item-main"><b>${esc(p.Nama)}</b>
+        <small>${esc(p.NoDaftar)} · ${p.JK === 'L' ? 'L' : 'P'} · ${esc(p.AsalSekolah)}</small>
+        <small>Jalur ${esc(p.Jalur)}${p.Nilai !== '' ? ' · nilai ' + esc(p.Nilai) : ''}</small></div>
+      <div class="item-right">${badge(p.Status)}${p.DaftarUlang === 'Sudah' ? badge('Daftar ulang', 'Selesai') : ''}${p.Kelas ? badge(p.Kelas, 'Penting') : ''}</div>
+    </div>`).join('') + (list.length > tampil.length ? `<div class="empty"><button class="btn btn-ghost" id="btn-lagi">Tampilkan lagi (${list.length - tampil.length})</button></div>` : '')
+    : '<div class="empty">Tidak ada pendaftar yang cocok.</div>';
+}
+
+/** Modal detail + panel verifikasi. */
+function bukaDetail(id) {
+  const p = State.pendaftar.find(x => x.ID === id);
+  if (!p) return;
+  const berkas = parseBerkas(p);
+  const j = State.jalur.find(x => x.Nama === p.Jalur) || {};
+  const diterimaJalur = State.pendaftar.filter(x => x.Jalur === p.Jalur && x.Status === 'Diterima').length;
+  const data = [['No. Daftar', p.NoDaftar], ['Jalur', p.Jalur], ['NISN', p.NISN], ['NIK', p.NIK],
+    ['Jenis kelamin', p.JK === 'L' ? 'Laki-laki' : 'Perempuan'], ['Tempat, tgl lahir', p.TempatLahir + ', ' + p.TanggalLahir],
+    ['Agama', p.Agama], ['Asal sekolah', p.AsalSekolah], ['Nama ayah', p.NamaAyah || '-'], ['Nama ibu', p.NamaIbu],
+    ['No. HP', p.NoHP], ['Email', p.Email || '-'], ['Nilai rata-rata', p.Nilai === '' ? '-' : p.Nilai], ['Mendaftar', p.DibuatPada]];
+  $('#isi-detail').innerHTML = `
+    <div class="panel-head"><h2 style="margin:0">${esc(p.Nama)}</h2>${badge(p.Status)}</div>
+    <div class="detail-grid">${data.map(([l, v]) => `<div><small>${l}</small>${esc(v)}</div>`).join('')}
+      <div style="grid-column:1/-1"><small>Alamat</small>${esc(p.Alamat)}</div>
+      ${p.Prestasi ? `<div style="grid-column:1/-1"><small>Prestasi</small>${esc(p.Prestasi)}</div>` : ''}</div>
+    <h3 style="margin:14px 0 6px">Berkas</h3>
+    <div class="links">${State.berkas.map(b => berkas[b.key] ? linkBerkas(berkas[b.key].url, '📎 ' + esc(b.label)) : `<span class="hint">✕ ${esc(b.label)}</span>`).join('')}</div>
+    ${p.Verifikator ? `<p class="hint">Diverifikasi ${esc(p.Verifikator)} · ${esc(p.TglVerifikasi)}</p>` : ''}
+    ${p.Catatan ? `<div class="catatan"><b>Catatan:</b> ${esc(p.Catatan)}</div>` : ''}
+    <div class="form-bagian" style="margin-top:12px">
+      <h3>Verifikasi</h3>
+      <p class="hint">Kuota jalur ${esc(p.Jalur)}: ${diterimaJalur} / ${esc(j.Kuota)} terisi.</p>
+      <label class="form-pd">Catatan untuk pendaftar (wajib untuk Revisi & Ditolak)
+        <textarea id="catatan-verif" rows="2" maxlength="500" style="width:100%;margin-top:4px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text)">${esc(p.Catatan || '')}</textarea></label>
+      <div class="verif">
+        <button class="btn btn-ok" data-verif="Diterima" data-id="${esc(p.ID)}">✔ Terima</button>
+        <button class="btn btn-warn" data-verif="Revisi" data-id="${esc(p.ID)}">↺ Minta Revisi</button>
+        <button class="btn btn-bad" data-verif="Ditolak" data-id="${esc(p.ID)}">✕ Tolak</button>
+        <button class="btn btn-ghost" data-verif="Menunggu" data-id="${esc(p.ID)}">Kembalikan ke Menunggu</button>
+      </div>
+    </div>
+    <div class="row-gap" style="margin-top:10px">
+      <button class="btn btn-ghost btn-sm" data-aksi="edit-pd" data-id="${esc(p.ID)}">✏️ Ubah data</button>
+      <button class="btn btn-ghost btn-sm" data-aksi="bukti-pd" data-id="${esc(p.ID)}">⬇ Bukti pendaftaran</button>
+      ${isAdmin() ? `<button class="btn btn-ghost btn-sm" data-aksi="hapus-pd" data-id="${esc(p.ID)}">🗑️ Hapus</button>` : ''}
+    </div>`;
+  if (!$('#modal-detail').open) $('#modal-detail').showModal();
+}
+
+async function verifikasi(id, status, tombol) {
+  const catatan = $('#catatan-verif').value.trim();
+  if ((status === 'Revisi' || status === 'Ditolak') && !catatan) return toast('Tulis catatan untuk pendaftar.', 'error');
+  await jalankan(async () => {
+    gantiPendaftar(await api('verifikasi', State.token, id, status, catatan));
+    toast('Status: ' + status, 'ok');
+    bukaDetail(id);
+    renderHalaman();
+  }, tombol);
+}
+
+function bukaEdit(id) {
+  const p = State.pendaftar.find(x => x.ID === id);
+  const ada = {};
+  Object.keys(parseBerkas(p)).forEach(k => { ada[k] = true; });
+  $('#form-edit').ID.value = id;
+  $('#isi-form-edit').innerHTML = formPendaftarHtml(p, { jalur: State.jalur.filter(j => j.Aktif === 'Ya' || j.Nama === p.Jalur),
+    berkas: State.berkas, agama: State.agama, ada, wajibBerkas: false });
+  $('#modal-detail').close();
+  $('#modal-edit').showModal();
+}
+async function simpanEdit(e) {
+  e.preventDefault();
+  let isi;
+  try { isi = await ambilFormPendaftar(e.target); } catch (err) { return toast(err.message, 'error'); }
+  isi.data.ID = e.target.ID.value;
+  await jalankan(async () => {
+    gantiPendaftar(await api('ubahPendaftar', State.token, isi.data, isi.files));
+    $('#modal-edit').close();
+    toast('Data pendaftar diperbarui.', 'ok');
+    renderHalaman();
+  }, e.target.querySelector('[type=submit]'));
+}
+
+/* ==========================================================================
+ * 7. DAFTAR ULANG & KELAS
+ * ======================================================================== */
+function renderUlang() {
+  const D = State.pendaftar.filter(p => p.Status === 'Diterima');
+  const sudah = D.filter(p => p.DaftarUlang === 'Sudah').length;
+  $('#tab-ulang').innerHTML = [['Belum', 'Belum', D.length - sudah], ['Sudah', 'Sudah', sudah], ['', 'Semua diterima', D.length]]
+    .map(([v, l, n]) => `<button data-tab-ulang="${v}" class="${State.filterUlang === v ? 'on' : ''}">${l}<span>${n}</span></button>`).join('');
+  const jalur = $('#du-jalur').value, cari = $('#du-cari').value.trim().toLowerCase();
+  const list = D.filter(p => (!State.filterUlang || (p.DaftarUlang || 'Belum') === State.filterUlang) && (!jalur || p.Jalur === jalur) &&
+    (!cari || [p.NoDaftar, p.Nama].join(' ').toLowerCase().includes(cari))).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+  $('#du-list').innerHTML = list.length ? list.map(p => `
+    <div class="item">
+      <span class="no">${p.JK}</span>
+      <div class="item-main"><b>${esc(p.Nama)}</b><small>${esc(p.NoDaftar)} · Jalur ${esc(p.Jalur)} · ${esc(p.NoHP)}</small>
+        ${p.TglDaftarUlang ? `<small>Daftar ulang ${esc(p.TglDaftarUlang)}</small>` : ''}</div>
+      <div class="item-right">
+        ${p.DaftarUlang === 'Sudah'
+          ? `<button class="btn btn-ghost btn-sm" data-aksi="du" data-nilai="0" data-id="${esc(p.ID)}">Batalkan</button>`
+          : `<button class="btn btn-ok btn-sm" data-aksi="du" data-nilai="1" data-id="${esc(p.ID)}">✔ Sudah daftar ulang</button>`}
+      </div>
+    </div>`).join('') : '<div class="empty">Tidak ada data.</div>';
+}
+
+function opsiKelas(nilai) {
+  return `<option value="">(tanpa kelas)</option>` + State.kelas.map(k => `<option ${k.Nama === nilai ? 'selected' : ''}>${esc(k.Nama)}</option>`).join('');
+}
+function renderKelas() {
+  const siap = State.pendaftar.filter(p => p.Status === 'Diterima' && p.DaftarUlang === 'Sudah');
+  const tanpa = siap.filter(p => !p.Kelas).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+  const kap = State.kelas.reduce((s, k) => s + Number(k.Kapasitas), 0);
+  $('#kelas-ringkas').innerHTML = [['Siap dibagi', siap.length, 'utama'], ['Sudah dapat kelas', siap.length - tanpa.length, 'text-ok'],
+    ['Belum dapat kelas', tanpa.length, tanpa.length ? 'text-warn' : ''], ['Kapasitas total', kap, '']]
+    .map(([l, n, k]) => `<div class="card ${k}"><small>${l}</small><strong>${n}</strong></div>`).join('');
+  $('#panel-tanpa-kelas').innerHTML = `<h2>Belum Dapat Kelas (${tanpa.length})</h2>` + (tanpa.length ? tanpa.map(p => `
+    <div class="murid"><span>${esc(p.Nama)} <small class="hint">${p.JK} · ${p.Nilai === '' ? '-' : esc(p.Nilai)}</small></span>
+      <select data-pindah="${esc(p.ID)}" class="filter">${opsiKelas('')}</select></div>`).join('')
+    : '<p class="hint">Semua murid yang sudah daftar ulang sudah mendapat kelas.</p>');
+  $('#kelas-list').innerHTML = State.kelas.map(k => {
+    const m = siap.filter(p => p.Kelas === k.Nama).sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
+    const L = m.filter(p => p.JK === 'L').length;
+    const persen = Math.min(100, m.length / Number(k.Kapasitas) * 100);
+    const bernilai = m.filter(p => p.Nilai !== '' && p.Nilai !== null); // murid tanpa nilai tidak ikut dirata-rata
+    const rata = bernilai.length ? (bernilai.reduce((s, p) => s + Number(p.Nilai), 0) / bernilai.length).toFixed(1) : '-';
+    return `<div class="kelas-card">
+      <div class="panel-head" style="margin:0"><h3>${esc(k.Nama)}</h3>
+        ${isAdmin() ? `<span class="aksi"><button class="btn-icon" data-aksi="edit-kelas" data-id="${esc(k.ID)}" title="Ubah">✏️</button>
+        <button class="btn-icon" data-aksi="hapus-kelas" data-id="${esc(k.ID)}" title="Hapus">🗑️</button></span>` : ''}</div>
+      <small class="hint">${k.WaliKelas ? 'Wali: ' + esc(k.WaliKelas) + ' · ' : ''}L ${L} · P ${m.length - L} · rata-rata nilai ${rata}</small>
+      <div class="bar"><i class="${m.length >= k.Kapasitas ? 'penuh' : 'ok'}" style="width:${persen}%"></i></div>
+      <small><b>${m.length}</b> / ${esc(k.Kapasitas)} murid</small>
+      <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Lihat murid</summary>
+        ${m.map(p => `<div class="murid"><span>${esc(p.Nama)} <small class="hint">${p.JK}</small></span>
+          <select data-pindah="${esc(p.ID)}" class="filter">${opsiKelas(k.Nama)}</select></div>`).join('') || '<p class="hint">Belum ada murid.</p>'}
+      </details></div>`;
+  }).join('') || '<div class="empty">Belum ada kelas. Admin dapat menambah kelas.</div>';
+}
+
+/* ==========================================================================
+ * 8. PENGATURAN & LOG (admin)
+ * ======================================================================== */
+let simpanFormUmum = null;
+/** Buka modal formulir serbaguna. onSimpan(dataObj) dipanggil saat submit. */
+function bukaFormUmum(judul, isiHtml, onSimpan) {
+  $('#judul-form-umum').textContent = judul;
+  $('#isi-form-umum').innerHTML = isiHtml;
+  simpanFormUmum = onSimpan;
+  $('#modal-form').showModal();
+}
+
+function renderAtur() {
+  $$('#tab-atur button').forEach(b => b.classList.toggle('on', b.dataset.atur === State.atur));
+  const el = $('#isi-atur');
+  const s = State.pengaturan;
+  if (State.atur === 'sekolah') {
+    el.innerHTML = `<form id="form-sekolah" class="form-pd" novalidate>
+      ${fld('Nama Sekolah', 'NamaSekolah', s.NamaSekolah)}
+      <div class="form-2">${sel('Jenjang', 'Jenjang', ['SD', 'SMP', 'SMA', 'SMK', 'MI', 'MTs', 'MA'], s.Jenjang)}${fld('NPSN', 'NPSN', s.NPSN)}</div>
+      ${fld('Alamat', 'Alamat', s.Alamat)}
+      <div class="form-2">${fld('Kota/Kabupaten', 'Kota', s.Kota)}${fld('Telepon', 'Telepon', s.Telepon)}
+        ${fld('Email', 'Email', s.Email, 'email')}${fld('Kepala Sekolah', 'KepalaSekolah', s.KepalaSekolah)}
+        ${fld('Prefix Nomor Pendaftaran', 'PrefixNomor', s.PrefixNomor, 'text', 'maxlength="10"')}</div>
+      <p class="hint">Contoh nomor: ${esc((s.PrefixNomor || 'SPMB') + '-' + String(State.periode).slice(0, 4) + '-0001')}</p>
+      <div class="modal-actions" style="position:static"><button class="btn btn-primary" type="submit">Simpan</button></div></form>`;
+  } else if (State.atur === 'periode') {
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Periode / Arsip Tahunan</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-periode">+ Periode</button></div>
+      <p class="hint">Periode aktif dipakai halaman pendaftaran publik. Periode baru menyalin jalur dan kelas dari periode aktif.</p>` +
+      State.periodeList.map(p => `<div class="item"><span class="no">${esc(p.Kode.slice(2, 4))}</span>
+        <div class="item-main"><b>${esc(p.Nama)}</b><small>Daftar ${esc(p.Mulai)} s.d. ${esc(p.Selesai)} · Pengumuman ${esc(p.Pengumuman)} · Pendaftaran ${p.Buka === 'Ya' ? 'dibuka' : 'ditutup'}</small></div>
+        <div class="item-right">${p.Aktif === 'Ya' ? badge('Aktif', 'Terbit') : `<button class="btn btn-ghost btn-sm" data-aksi="aktif-periode" data-id="${esc(p.Kode)}">Jadikan aktif</button>`}
+          <button class="btn-icon" data-aksi="edit-periode" data-id="${esc(p.Kode)}">✏️</button></div></div>`).join('');
+  } else if (State.atur === 'jalur') {
+    const total = State.jalur.reduce((s2, j) => s2 + Number(j.Kuota), 0);
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Jalur & Kuota ${esc(State.periode)}</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-jalur">+ Jalur</button></div>
+      <p class="hint">Persentase kuota mengikuti juknis SPMB pemerintah daerah. Total daya tampung: <b>${total}</b>.</p>` +
+      State.jalur.map(j => `<div class="item"><span class="no">${total ? Math.round(j.Kuota / total * 100) : 0}%</span>
+        <div class="item-main"><b>${esc(j.Nama)}</b> ${j.Aktif === 'Ya' ? '' : badge('Nonaktif')}<small>Kuota ${esc(j.Kuota)}${j.PakaiNilai === 'Ya' ? ' · wajib nilai' : ''}</small><small>${esc(j.Keterangan)}</small></div>
+        <div class="item-right"><div class="aksi"><button class="btn-icon" data-aksi="edit-jalur" data-id="${esc(j.ID)}">✏️</button>
+          <button class="btn-icon" data-aksi="hapus-jalur" data-id="${esc(j.ID)}">🗑️</button></div></div></div>`).join('');
+  } else {
+    el.innerHTML = `<div class="panel-head"><h2 style="margin:0">Pengguna</h2><button class="btn btn-primary btn-sm" data-aksi="tambah-user">+ Pengguna</button></div>` +
+      State.pengguna.map(u => `<div class="item"><span class="no">${u.Peran === 'admin' ? '👑' : '👤'}</span>
+        <div class="item-main"><b>${esc(u.Nama)}</b><small>@${esc(u.Username)} · ${esc(u.Peran)}</small></div>
+        <div class="item-right">${u.Aktif === 'Ya' ? '' : badge('Nonaktif')}<div class="aksi">
+          <button class="btn-icon" data-aksi="edit-user" data-id="${esc(u.Username)}">✏️</button>
+          <button class="btn-icon" data-aksi="hapus-user" data-id="${esc(u.Username)}">🗑️</button></div></div></div>`).join('');
+  }
+}
+
+function formPeriode(p) {
+  bukaFormUmum(p ? 'Ubah Periode ' + p.Kode : 'Periode Baru', `
+    ${fld('Kode Tahun Ajaran', 'Kode', p ? p.Kode : '', 'text', `placeholder="2028/2029" ${p ? 'readonly' : ''}`)}
+    ${fld('Nama', 'Nama', p ? p.Nama : '', 'text', 'placeholder="SPMB Tahun Ajaran 2028/2029"')}
+    <div class="form-2">${fld('Mulai Pendaftaran', 'Mulai', p ? p.Mulai : '', 'date')}${fld('Selesai Pendaftaran', 'Selesai', p ? p.Selesai : '', 'date')}
+      ${fld('Tanggal Pengumuman', 'Pengumuman', p ? p.Pengumuman : '', 'date')}${sel('Pendaftaran', 'Buka', [['Ya', 'Dibuka'], ['Tidak', 'Ditutup']], p ? p.Buka : 'Ya')}</div>
+    <label>Informasi Daftar Ulang <textarea name="InfoDaftarUlang" rows="3">${esc(p ? p.InfoDaftarUlang : '')}</textarea></label>`,
+    async d => { State.periodeList = await api('simpanPeriode', State.token, Object.assign(d, { baru: !p })); await muatAdmin(State.periode); });
+}
+function formJalur(j) {
+  bukaFormUmum(j ? 'Ubah Jalur' : 'Jalur Baru', `
+    ${fld('Nama Jalur', 'Nama', j ? j.Nama : '')}
+    <div class="form-2">${fld('Kuota', 'Kuota', j ? j.Kuota : '', 'number', 'min="0"')}
+      ${sel('Wajib nilai rata-rata?', 'PakaiNilai', [['Tidak', 'Tidak'], ['Ya', 'Ya']], j ? j.PakaiNilai : 'Tidak')}
+      ${sel('Status', 'Aktif', [['Ya', 'Aktif'], ['Tidak', 'Nonaktif']], j ? j.Aktif : 'Ya')}</div>
+    <label>Keterangan <textarea name="Keterangan" rows="2">${esc(j ? j.Keterangan : '')}</textarea></label>`,
+    async d => { State.jalur = await api('simpanJalur', State.token, Object.assign(d, { ID: j ? j.ID : '', Periode: State.periode, Kuota: Number(d.Kuota) })); renderAtur(); });
+}
+function formUser(u) {
+  bukaFormUmum(u ? 'Ubah Pengguna' : 'Pengguna Baru', `
+    ${fld('Username', 'Username', u ? u.Username : '', 'text', u ? 'readonly' : 'placeholder="huruf kecil, tanpa spasi"')}
+    ${fld('Nama', 'Nama', u ? u.Nama : '')}
+    <div class="form-2">${sel('Peran', 'Peran', [['panitia', 'Panitia'], ['admin', 'Admin']], u ? u.Peran : 'panitia')}
+      ${sel('Status', 'Aktif', [['Ya', 'Aktif'], ['Tidak', 'Nonaktif']], u ? u.Aktif : 'Ya')}</div>
+    ${fld(u ? 'Password baru (kosongkan bila tidak diganti)' : 'Password', 'Password', '', 'password', 'autocomplete="new-password"')}
+    <p class="hint">Minimal 8 karakter, berisi huruf dan angka.</p>`,
+    async d => { State.pengguna = await api('simpanPengguna', State.token, Object.assign(d, { baru: !u })); renderAtur(); });
+}
+function formKelas(k) {
+  bukaFormUmum(k ? 'Ubah Kelas' : 'Kelas Baru', `
+    <div class="form-2">${fld('Nama Kelas', 'Nama', k ? k.Nama : '', 'text', 'placeholder="VII-G"')}${fld('Kapasitas', 'Kapasitas', k ? k.Kapasitas : 32, 'number', 'min="1" max="60"')}</div>
+    ${fld('Wali Kelas', 'WaliKelas', k ? k.WaliKelas : '')}`,
+    async d => {
+      const r = await api('simpanKelas', State.token, Object.assign(d, { ID: k ? k.ID : '', Periode: State.periode, Kapasitas: Number(d.Kapasitas) }));
+      State.kelas = r.kelas; State.pendaftar = r.pendaftar; renderKelas();
+    });
+}
+
+function renderLog() {
+  const cari = $('#log-cari').value.trim().toLowerCase();
+  const list = State.log.filter(l => !cari || [l.Username, l.Aksi, l.Detail].join(' ').toLowerCase().includes(cari));
+  $('#log-list').innerHTML = `<table class="tbl"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Detail</th></tr></thead><tbody>` +
+    list.map(l => `<tr><td style="white-space:nowrap">${esc(l.Waktu)}</td><td>${esc(l.Username)}</td><td>${esc(l.Aksi)}</td><td>${esc(l.Detail)}</td></tr>`).join('') +
+    '</tbody></table>' + (list.length ? '' : '<div class="empty">Belum ada log.</div>');
+}
+
+/* ==========================================================================
+ * 9. GRAFIK, EVENT, MULAI
+ * ======================================================================== */
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function gambarGrafik(id, config) {
+  if (typeof Chart === 'undefined') return;
+  if (State.charts[id]) State.charts[id].destroy();
+  const t = cssVar('--muted');
+  config.options = {
+    responsive: true, maintainAspectRatio: false,
+    animation: false, // grafik langsung tampil penuh (anti-loading)
+    plugins: { legend: { labels: { color: t, boxWidth: 12 } } },
+    scales: { x: { ticks: { color: t }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: t, precision: 0 }, grid: { color: cssVar('--border') } } }
+  };
+  State.charts[id] = new Chart(document.getElementById(id), config);
+}
+function terapkanTema(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  $$('[data-tema-toggle]').forEach(b => { b.textContent = t === 'dark' ? '☀️' : '🌙'; });
+  try { localStorage.setItem(KUNCI_TEMA, t); } catch (e) { /* abaikan */ }
+  renderHalaman();
+}
+
+/** Satu pengendali klik untuk semua tombol aksi (event delegation). */
+async function klikAksi(e) {
+  const t = e.target;
+  const pub = t.closest('[data-pub]');
+  if (pub) {
+    const n = pub.dataset.pub;
+    if (n === 'daftar') return bukaFormPub('baru');
+    return bukaPub(n);
+  }
+  if (t.closest('[data-tema-toggle]')) return terapkanTema(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  if (t.closest('#btn-perbaiki')) return bukaFormPub('perbaikan');
+  if (t.closest('#btn-bukti-cek') || t.closest('#btn-bukti-sukses')) {
+    const k = t.closest('#btn-bukti-cek') ? State.cekKunci : State.buktiTerakhir;
+    return jalankan(async () => unduhFile(await api('unduhBukti', k.no, k.tgl)), t.closest('button'));
+  }
+  if (t.closest('#btn-cek-sukses')) {
+    $('#form-cek').NoDaftar.value = State.buktiTerakhir.no;
+    $('#form-cek').TanggalLahir.value = State.buktiTerakhir.tgl;
+    bukaPub('cek');
+    return $('#form-cek').requestSubmit();
+  }
+  if (t.closest('#btn-lagi')) { State.batasList += 120; return renderPendaftar(); }
+  const ts = t.closest('[data-tab-status]');
+  if (ts) { State.filterStatus = ts.dataset.tabStatus; State.batasList = 120; return renderPendaftar(); }
+  const tu = t.closest('[data-tab-ulang]');
+  if (tu) { State.filterUlang = tu.dataset.tabUlang; return renderUlang(); }
+  const ta = t.closest('[data-atur]');
+  if (ta) { State.atur = ta.dataset.atur; return renderAtur(); }
+  if (t.closest('[data-ekspor]')) return jalankan(async () => unduhFile(await api('eksporExcel', State.token, State.periode)), t.closest('button'));
+  const v = t.closest('[data-verif]');
+  if (v) return verifikasi(v.dataset.id, v.dataset.verif, v);
+
+  const a = t.closest('[data-aksi]');
+  if (!a) return;
+  const id = a.dataset.id;
+  switch (a.dataset.aksi) {
+    case 'detail': return bukaDetail(id);
+    case 'edit-pd': return bukaEdit(id);
+    case 'bukti-pd': return jalankan(async () => unduhFile(await api('unduhBuktiPanitia', State.token, id)), a);
+    case 'hapus-pd': {
+      const p = State.pendaftar.find(x => x.ID === id);
+      if (!await konfirmasi(`Hapus pendaftar ${p.Nama} (${p.NoDaftar}) beserta berkasnya?`)) return;
+      return jalankan(async () => { await api('hapusPendaftar', State.token, id); State.pendaftar = State.pendaftar.filter(x => x.ID !== id);
+        $('#modal-detail').close(); renderHalaman(); toast('Pendaftar dihapus.', 'ok'); }, a);
+    }
+    case 'du': return jalankan(async () => { gantiPendaftar(await api('daftarUlang', State.token, id, a.dataset.nilai === '1')); renderUlang(); }, a);
+    case 'edit-kelas': return formKelas(State.kelas.find(k => k.ID === id));
+    case 'hapus-kelas':
+      if (!await konfirmasi('Hapus kelas ini?')) return;
+      return jalankan(async () => { State.kelas = await api('hapusKelas', State.token, id); renderKelas(); }, a);
+    case 'tambah-periode': return formPeriode(null);
+    case 'edit-periode': return formPeriode(State.periodeList.find(p => p.Kode === id));
+    case 'aktif-periode':
+      if (!await konfirmasi(`Jadikan ${id} periode aktif? Halaman pendaftaran publik akan memakai periode ini.`)) return;
+      return jalankan(async () => { State.periodeList = await api('aktifkanPeriode', State.token, id); await muatAdmin(State.periode); }, a);
+    case 'tambah-jalur': return formJalur(null);
+    case 'edit-jalur': return formJalur(State.jalur.find(j => j.ID === id));
+    case 'hapus-jalur':
+      if (!await konfirmasi('Hapus jalur ini?')) return;
+      return jalankan(async () => { State.jalur = await api('hapusJalur', State.token, id); renderAtur(); }, a);
+    case 'tambah-user': return formUser(null);
+    case 'edit-user': return formUser(State.pengguna.find(u => u.Username === id));
+    case 'hapus-user':
+      if (!await konfirmasi(`Hapus pengguna @${id}?`)) return;
+      return jalankan(async () => { State.pengguna = await api('hapusPengguna', State.token, id); renderAtur(); }, a);
+  }
+}
+
+function pasangEvent() {
+  document.addEventListener('click', klikAksi);
+  // Pindah kelas lewat dropdown
+  document.addEventListener('change', e => {
+    const s = e.target.closest('[data-pindah]');
+    if (!s) return;
+    jalankan(async () => { gantiPendaftar(await api('aturKelas', State.token, s.dataset.pindah, s.value)); renderKelas(); toast('Kelas diperbarui.', 'ok'); })
+      .then(() => renderKelas());
+  });
+  $$('#nav button').forEach(b => b.addEventListener('click', () => bukaHalaman(b.dataset.page)));
+  $$('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+  $('#btn-masuk').addEventListener('click', () => $('#modal-login').showModal());
+  $('#form-login').addEventListener('submit', kirimLogin);
+  $('#btn-keluar').addEventListener('click', keluar);
+  $('#form-pub').addEventListener('submit', kirimFormPub);
+  $('#form-cek').addEventListener('submit', cekStatus);
+  $('#form-edit').addEventListener('submit', simpanEdit);
+  $('#pilih-periode').addEventListener('change', e => jalankan(() => muatAdmin(e.target.value)));
+  let tunda;
+  const nanti = fn => () => { clearTimeout(tunda); tunda = setTimeout(fn, 180); };
+  ['#pd-jalur', '#pd-urut'].forEach(s => $(s).addEventListener('change', renderPendaftar));
+  $('#pd-cari').addEventListener('input', nanti(renderPendaftar));
+  $('#du-jalur').addEventListener('change', renderUlang);
+  $('#du-cari').addEventListener('input', nanti(renderUlang));
+  $('#log-cari').addEventListener('input', nanti(renderLog));
+  $('#btn-tambah-kelas').addEventListener('click', () => formKelas(null));
+  $('#btn-bagi').addEventListener('click', () => { $('#modal-bagi').returnValue = ''; $('#modal-bagi').showModal(); });
+  $('#modal-bagi').addEventListener('close', () => {
+    const v = $('#modal-bagi').returnValue;
+    if (v !== 'sisa' && v !== 'ulang') return;
+    jalankan(async () => {
+      const r = await api('bagiKelasOtomatis', State.token, State.periode, v === 'ulang');
+      State.pendaftar = r.pendaftar;
+      renderKelas();
+      toast(`${r.dibagi} murid dibagi ke kelas${r.tersisa ? ', ' + r.tersisa + ' tidak kebagian (kelas penuh)' : ''}.`, r.tersisa ? 'error' : 'ok');
+    });
+  });
+  $('#btn-akun').addEventListener('click', () => bukaFormUmum('Ganti Password', `
+    ${fld('Password lama', 'lama', '', 'password', 'autocomplete="current-password"')}
+    ${fld('Password baru', 'baru', '', 'password', 'autocomplete="new-password"')}
+    <p class="hint">Minimal 8 karakter, berisi huruf dan angka.</p>`,
+    async d => { await api('gantiPassword', State.token, d.lama, d.baru); toast('Password diganti.', 'ok'); }));
+  $('#form-umum').addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    await jalankan(async () => { await simpanFormUmum(d); $('#modal-form').close(); toast('Tersimpan.', 'ok'); }, e.target.querySelector('[type=submit]'));
+  });
+  // Form sekolah dibuat dinamis, jadi pakai delegation
+  document.addEventListener('submit', e => {
+    if (e.target.id !== 'form-sekolah') return;
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    jalankan(async () => { State.pengaturan = await api('simpanPengaturan', State.token, d); $('#adm-sekolah').textContent = State.pengaturan.NamaSekolah; toast('Data sekolah tersimpan.', 'ok'); },
+      e.target.querySelector('[type=submit]'));
+  });
+}
+
+async function init() {
+  let tema = null;
+  try { tema = localStorage.getItem(KUNCI_TEMA); } catch (e) { /* abaikan */ }
+  tema = tema || document.documentElement.getAttribute('data-theme') ||
+         (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', tema);
+  $$('[data-tema-toggle]').forEach(b => { b.textContent = tema === 'dark' ? '☀️' : '🌙'; });
+  pasangEvent();
+  await muatInfo();
+  // Lanjutkan sesi panitia jika token masih tersimpan di tab ini.
+  const t = bacaLokal(KUNCI_TOKEN);
+  if (t) { State.token = t; await jalankan(() => muatAdmin(null)); }
+}
+document.addEventListener('DOMContentLoaded', init);
+</script>
