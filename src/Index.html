@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<!--
+  ============================================================================
+   Index.html  (KERANGKA HALAMAN SPMB Online)
+   ---------------------------------------------------------------------------
+   Dua tampilan dalam satu halaman:
+     #view-publik : untuk calon murid & orang tua (tanpa login)
+                    beranda info, formulir pendaftaran, cek status, perbaikan
+     #view-admin  : panel panitia & admin (wajib login)
+                    dashboard, pendaftar, daftar ulang, kelas, pengaturan, log
+   Formulir pendaftaran dibuat oleh JavaScript (formPendaftarHtml) agar
+   formulir publik dan formulir edit panitia selalu sama.
+  ============================================================================
+-->
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+
+<!-- =============================== PUBLIK =============================== -->
+<div id="view-publik" class="view view-publik aktif">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">SP</span>
+      <div><strong id="pub-sekolah">SPMB Online</strong><small id="pub-periode">Penerimaan Murid Baru</small></div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-ghost btn-sm" data-pub="cek">Cek Status</button>
+      <button class="btn btn-ghost btn-sm" id="btn-masuk">Masuk Panitia</button>
+      <button class="icon-btn" data-tema-toggle title="Mode siang/malam" aria-label="Ganti tema">🌙</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Beranda publik -->
+    <section class="page active" id="pub-beranda">
+      <div class="hero">
+        <span class="status-daftar" id="pub-status">Memuat...</span>
+        <h1 id="pub-judul">Penerimaan Murid Baru</h1>
+        <p id="pub-alamat"></p>
+        <div class="row-gap" style="margin-top:14px">
+          <button class="btn btn-primary" data-pub="daftar" id="btn-daftar-hero">Daftar Sekarang</button>
+          <button class="btn btn-ghost" data-pub="cek">Cek Status Pendaftaran</button>
+        </div>
+        <div class="jadwal">
+          <div><small>Pendaftaran dibuka</small><b id="jd-mulai">-</b></div>
+          <div><small>Pendaftaran ditutup</small><b id="jd-selesai">-</b></div>
+          <div><small>Pengumuman</small><b id="jd-umum">-</b></div>
+        </div>
+      </div>
+      <h2>Jalur Pendaftaran</h2>
+      <div class="jalur-grid" id="pub-jalur"></div>
+      <div class="grid-2" style="margin-top:14px">
+        <div class="panel">
+          <h2>Alur Pendaftaran</h2>
+          <ol class="langkah">
+            <li><div><b>Isi formulir online</b><br><small class="hint">Pilih jalur, isi data diri dan orang tua.</small></div></li>
+            <li><div><b>Unggah berkas</b><br><small class="hint">Foto/scan KK, akta, pas foto, dan dokumen jalur.</small></div></li>
+            <li><div><b>Simpan nomor pendaftaran</b><br><small class="hint">Unduh bukti pendaftaran untuk cek status.</small></div></li>
+            <li><div><b>Pantau status</b><br><small class="hint">Jika diminta revisi, perbaiki data dari halaman Cek Status.</small></div></li>
+            <li><div><b>Daftar ulang</b><br><small class="hint">Setelah dinyatakan diterima pada hari pengumuman.</small></div></li>
+          </ol>
+        </div>
+        <div class="panel">
+          <h2>Berkas yang Disiapkan</h2>
+          <div id="pub-berkas"></div>
+          <p class="hint">Format JPG, PNG, WEBP, atau PDF, maksimal 2 MB per berkas.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Formulir pendaftaran / perbaikan -->
+    <section class="page" id="pub-daftar">
+      <div class="page-head">
+        <div><h1 id="judul-form-pub">Formulir Pendaftaran</h1><p class="hint" id="sub-form-pub"></p></div>
+        <button class="btn btn-ghost btn-sm" data-pub="beranda">← Kembali</button>
+      </div>
+      <form id="form-pub" class="form-pd" novalidate>
+        <div id="isi-form-pub"></div>
+        <div class="form-bagian" id="blok-setuju">
+          <label class="setuju"><input type="checkbox" name="Setuju"> Saya menyatakan data yang diisi benar dan dapat dipertanggungjawabkan.</label>
+        </div>
+        <div class="modal-actions" style="position:static">
+          <button type="submit" class="btn btn-primary" id="btn-kirim-pub">Kirim Pendaftaran</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Sukses mendaftar -->
+    <section class="page" id="pub-sukses">
+      <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
+        <h1>Pendaftaran Berhasil 🎉</h1>
+        <p class="hint">Simpan nomor pendaftaran berikut. Nomor ini dan tanggal lahir dipakai untuk cek status.</p>
+        <div class="nomor-besar" id="sukses-nomor"></div>
+        <p id="sukses-detail"></p>
+        <div class="row-gap" style="justify-content:center">
+          <button class="btn btn-primary" id="btn-bukti-sukses">⬇ Unduh Bukti Pendaftaran</button>
+          <button class="btn btn-ghost" id="btn-cek-sukses">Cek Status</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cek status -->
+    <section class="page" id="pub-cek">
+      <div class="page-head">
+        <h1>Cek Status Pendaftaran</h1>
+        <button class="btn btn-ghost btn-sm" data-pub="beranda">← Kembali</button>
+      </div>
+      <div class="grid-2">
+        <form class="panel form-pd" id="form-cek" novalidate>
+          <label>Nomor Pendaftaran <input name="NoDaftar" placeholder="SPMB-2027-0001" autocomplete="off" required></label>
+          <label>Tanggal Lahir <input type="date" name="TanggalLahir" required></label>
+          <div class="modal-actions" style="position:static"><button class="btn btn-primary" type="submit">Cek Status</button></div>
+          <p class="hint demo-info" id="contoh-cek"></p>
+        </form>
+        <div id="hasil-cek"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- =============================== PANEL ADMIN =============================== -->
+<div id="view-admin" class="view view-admin">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">SP</span>
+      <div><strong id="adm-sekolah">Panel SPMB</strong><small id="adm-user"></small></div>
+    </div>
+    <div class="topbar-actions">
+      <label class="sr-only" for="pilih-periode">Periode</label>
+      <select id="pilih-periode" class="filter" title="Periode (arsip tahunan)"></select>
+      <button class="icon-btn" data-tema-toggle title="Mode siang/malam" aria-label="Ganti tema">🌙</button>
+      <button class="icon-btn" id="btn-akun" title="Ganti password">🔑</button>
+      <button class="icon-btn" id="btn-keluar" title="Keluar">⎋</button>
+    </div>
+  </header>
+
+  <nav class="nav" id="nav">
+    <button data-page="dashboard" class="active"><span>📊</span><b>Dashboard</b></button>
+    <button data-page="pendaftar"><span>🧾</span><b>Pendaftar</b></button>
+    <button data-page="ulang"><span>✅</span><b>Daftar Ulang</b></button>
+    <button data-page="kelas"><span>🏫</span><b>Kelas</b></button>
+    <button data-page="pengaturan" data-admin><span>⚙️</span><b>Atur</b></button>
+    <button data-page="log" data-admin><span>📜</span><b>Log</b></button>
+  </nav>
+
+  <main>
+    <!-- Dashboard -->
+    <section class="page active" id="page-dashboard">
+      <div class="page-head">
+        <div><h1>Dashboard</h1><p class="hint" id="dash-sub"></p></div>
+        <button class="btn btn-ghost" data-ekspor>⬇ Rekap Excel</button>
+      </div>
+      <div class="cards cards-6" id="dash-cards"></div>
+      <div class="grid-2">
+        <div class="panel"><h2>Kuota & Pendaftar per Jalur</h2><div class="chart-box"><canvas id="chart-jalur"></canvas></div></div>
+        <div class="panel"><h2>Pendaftar per Hari</h2><div class="chart-box"><canvas id="chart-harian"></canvas></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel"><h2>Keterisian Kuota</h2><div id="dash-kuota"></div></div>
+        <div class="panel"><h2>Asal Sekolah Terbanyak</h2><div id="dash-asal"></div>
+          <h2 style="margin-top:16px">Komposisi</h2><div id="dash-jk"></div></div>
+      </div>
+    </section>
+
+    <!-- Pendaftar & verifikasi -->
+    <section class="page" id="page-pendaftar">
+      <div class="page-head">
+        <h1>Pendaftar & Verifikasi</h1>
+        <button class="btn btn-ghost" data-ekspor>⬇ Rekap Excel</button>
+      </div>
+      <div class="tabs" id="tab-status"></div>
+      <div class="toolbar">
+        <select id="pd-jalur" class="filter"></select>
+        <select id="pd-urut" class="filter">
+          <option value="baru">Terbaru</option><option value="lama">Terlama</option>
+          <option value="nilai">Nilai tertinggi</option><option value="nama">Nama A-Z</option>
+        </select>
+        <input id="pd-cari" class="filter" type="search" placeholder="Cari nomor, nama, NISN, asal sekolah">
+      </div>
+      <div class="panel"><div id="pd-list"></div></div>
+    </section>
+
+    <!-- Daftar ulang -->
+    <section class="page" id="page-ulang">
+      <div class="page-head"><h1>Daftar Ulang</h1></div>
+      <div class="tabs" id="tab-ulang"></div>
+      <div class="toolbar">
+        <select id="du-jalur" class="filter"></select>
+        <input id="du-cari" class="filter" type="search" placeholder="Cari nomor atau nama">
+      </div>
+      <div class="panel"><div id="du-list"></div></div>
+    </section>
+
+    <!-- Kelas -->
+    <section class="page" id="page-kelas">
+      <div class="page-head">
+        <div><h1>Pembagian Kelas</h1><p class="hint">Murid yang sudah daftar ulang dibagi ke kelas.</p></div>
+        <div class="row-gap">
+          <button class="btn btn-ghost" id="btn-tambah-kelas" data-admin>+ Kelas</button>
+          <button class="btn btn-primary" id="btn-bagi" data-admin>⚡ Bagi Otomatis</button>
+        </div>
+      </div>
+      <div class="cards" id="kelas-ringkas"></div>
+      <div class="panel" id="panel-tanpa-kelas"></div>
+      <div class="kelas-grid" id="kelas-list"></div>
+    </section>
+
+    <!-- Pengaturan (admin) -->
+    <section class="page" id="page-pengaturan">
+      <div class="page-head"><h1>Pengaturan</h1></div>
+      <div class="tabs" id="tab-atur">
+        <button data-atur="sekolah" class="on">Sekolah</button>
+        <button data-atur="periode">Periode</button>
+        <button data-atur="jalur">Jalur & Kuota</button>
+        <button data-atur="pengguna">Pengguna</button>
+      </div>
+      <div class="panel" id="isi-atur"></div>
+    </section>
+
+    <!-- Log (admin) -->
+    <section class="page" id="page-log">
+      <div class="page-head"><h1>Log Aktivitas</h1><input id="log-cari" class="filter" type="search" placeholder="Cari"></div>
+      <div class="panel scroll"><div id="log-list"></div></div>
+    </section>
+  </main>
+</div>
+
+<!-- =============================== MODAL =============================== -->
+<dialog id="modal-login" class="modal">
+  <form id="form-login" class="form-pd" novalidate>
+    <h2>Masuk Panitia</h2>
+    <label>Username <input name="u" autocomplete="username" required></label>
+    <label>Password <input name="p" type="password" autocomplete="current-password" required></label>
+    <p class="hint demo-info" id="contoh-login"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Masuk</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-detail" class="modal" style="width:min(760px,96vw)">
+  <div id="isi-detail"></div>
+  <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Tutup</button></div>
+</dialog>
+
+<dialog id="modal-edit" class="modal" style="width:min(820px,96vw)">
+  <form id="form-edit" class="form-pd" novalidate>
+    <h2>Ubah Data Pendaftar</h2>
+    <input type="hidden" name="ID">
+    <div id="isi-form-edit"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Formulir serbaguna (kelas, jalur, periode, pengguna, password) dibangun JS -->
+<dialog id="modal-form" class="modal">
+  <form id="form-umum" class="form-pd" novalidate>
+    <h2 id="judul-form-umum"></h2>
+    <div id="isi-form-umum"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-close>Batal</button>
+      <button type="submit" class="btn btn-primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-bagi" class="modal">
+  <form method="dialog">
+    <h2>Bagi Kelas Otomatis</h2>
+    <p>Murid diurutkan berdasarkan nilai, laki-laki dan perempuan diselang-seling, lalu disebar ke kelas yang paling sedikit isinya. Hasilnya setiap kelas seimbang jumlah, jenis kelamin, dan kemampuannya.</p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" value="batal">Batal</button>
+      <button class="btn btn-ghost" value="sisa">Hanya yang belum punya kelas</button>
+      <button class="btn btn-primary" value="ulang">Susun ulang semua</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal-konfirmasi" class="modal">
+  <form method="dialog">
+    <h2>Konfirmasi</h2>
+    <p id="teks-konfirmasi"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" value="tidak">Batal</button>
+      <button class="btn btn-primary" value="ya">Ya, lanjutkan</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="loading" class="loading" hidden></div>
+<div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<?!= include('JsApp'); ?>
+</body>
+</html>
